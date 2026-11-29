@@ -201,7 +201,8 @@
   /* ---------------- sign-in gate, registration, approval ---------------- */
   const logoSrc = () => { const i = document.getElementById("logoImg"); if (i && i.src && i.getAttribute("src")) return i.src; try { return typeof LOGO !== "undefined" ? LOGO : ""; } catch (_) { return ""; } };
   // Old in-artifact admin sign-in codes are replaced by Users approval on the website.
-  document.addEventListener("DOMContentLoaded", () => { const st = document.createElement("style"); st.textContent = '[data-act="admCodeOpen"],[data-act="accCode"]{display:none!important}'; document.head.appendChild(st); });
+  document.addEventListener("DOMContentLoaded", () => { const st = document.createElement("style"); st.textContent = '[data-act="admCodeOpen"],[data-act="accCode"]{display:none!important}' +
+      '@media (max-width:640px){.top-in{gap:8px}.top-in .brand{min-width:0;flex:1 1 auto}.top-in .brand b{font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.top-in .brand small{display:none}.top-in .sp{display:none}.top-in .pill-btn{padding:4px 8px;font-size:.7rem}#homeBtn .hb-t{display:none}.top-in > span{margin-right:0!important;gap:6px!important}}'; document.head.appendChild(st); });
   function showGate(inner) {
     let g = document.getElementById("gate");
     if (!g) {
