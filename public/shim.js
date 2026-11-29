@@ -392,10 +392,12 @@
     const pend = rows.filter((u) => u.status === "pending" && u.registered_at).length;
     usersHost().innerHTML = `<div class="scrim" id="usersScrim"><div class="sheet" role="dialog" aria-modal="true" style="max-width:760px">
       <div class="row between" style="flex-wrap:nowrap;align-items:flex-start;gap:12px"><div><h2>Users</h2><p class="small muted">${pend ? `${pend} waiting for approval. ` : ""}Anyone with a Google account can register; nobody gets in until you approve them. Staff and Department Heads see only their own records; Admins see everything.</p></div><button class="btn ghost" id="usersX" aria-label="Close">✕</button></div>
-      ${rows.map(card).join("") || `<div class="empty">No users yet.</div>`}</div></div>`;
+      ${rows.map(card).join("") || `<div class="empty">No users yet.</div>`}
+      ${sup ? `<div class="card" style="gap:6px"><h3>Bring in data from the old app</h3><p class="small muted">One time only. Choose the file <b>dapur-rajawali-hr-data.json</b>. Staff, contracts, attendance, pay, settings and uploaded documents are copied in. Staff are linked to their login automatically when they sign in with the same Gmail.</p><label class="btn sm" style="cursor:pointer;align-self:flex-start">Choose data file<input type="file" id="importFile" accept="application/json,.json" hidden></label><span class="small" id="importMsg"></span></div>` : ""}</div></div>`;
     document.getElementById("usersX").onclick = closeUsers;
     document.getElementById("usersScrim").onclick = (e) => { if (e.target.id === "usersScrim") closeUsers(); };
     usersHost().querySelectorAll("[data-do]").forEach((b) => (b.onclick = () => decide(b)));
+    const imp = document.getElementById("importFile"); if (imp) imp.onchange = () => importData(imp.files[0]);
   }
   async function decide(btn) {
     const box = btn.closest("[data-uid]"); const id = box.dataset.uid; const u = USERS.find((x) => x.id === id);
@@ -407,6 +409,28 @@
       sb.functions.invoke("send-mail", { body: { kind: "member_decision", id } }).then((r) => { if (r.error) gToast("Saved, but the email didn't send."); }).catch(() => {});
     gToast(status === "approved" ? `${u.name || u.email}: approved as ${ROLE_NAME[role]}` : status === "rejected" ? "Registration rejected" : status === "disabled" ? "Account switched off" : "Saved");
     await loadUsers();
+  }
+
+  async function importData(file) {
+    const msg = (t) => { const m = document.getElementById("importMsg"); if (m) m.textContent = t; };
+    if (!file) return;
+    let bundle; try { bundle = JSON.parse(await file.text()); } catch (_) { return msg("That isn't a valid data file."); }
+    if (!bundle || bundle.kind !== "dapur-rajawali-hr-export") return msg("That isn't the Dapur Rajawali export file.");
+    if (!confirm(`Copy ${bundle.docs.length} records and ${bundle.files.length} files into the website? Records with the same name are replaced.`)) return;
+    let n = 0;
+    for (const f of bundle.files || []) {
+      msg(`Uploading files ${++n}/${bundle.files.length}…`);
+      const bin = Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0));
+      const { error } = await sb.storage.from("files").upload(f.path, new Blob([bin], { type: f.contentType || "application/octet-stream" }), { upsert: true, contentType: f.contentType || undefined });
+      if (error) return msg("File upload failed: " + error.message);
+    }
+    const docs = bundle.docs || [];
+    for (let i = 0; i < docs.length; i += 50) {
+      msg(`Copying records ${Math.min(i + 50, docs.length)}/${docs.length}…`);
+      const { error } = await sb.from("docs").upsert(docs.slice(i, i + 50).map((d) => ({ path: d.path, parent: parentOf(d.path), data: d.data })));
+      if (error) return msg("Copy failed: " + error.message);
+    }
+    msg("Done. Reloading…"); setTimeout(() => location.reload(), 1200);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();

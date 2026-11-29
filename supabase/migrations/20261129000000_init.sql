@@ -32,7 +32,14 @@ $$;
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare sup boolean := public.is_seed_super(new.email);
+        legacy text;
 begin
+  -- Staff who registered in the old app: link to their existing record by email
+  select split_part(d.path,'/',2) into legacy
+    from public.docs d
+   where d.parent = 'self' and lower(d.data->>'email') = lower(new.email)
+     and not exists (select 1 from public.members m where m.app_uid = split_part(d.path,'/',2))
+   limit 1;
   insert into public.members (id, email, name, avatar, role, status, app_uid, registered_at, decided_at)
   values (
     new.id, lower(new.email),
@@ -40,7 +47,7 @@ begin
     new.raw_user_meta_data->>'avatar_url',
     case when sup then 'super' else 'staff' end,
     case when sup then 'approved' else 'pending' end,
-    'u_' || replace(new.id::text, '-', ''),
+    coalesce(legacy, 'u_' || replace(new.id::text, '-', '')),
     case when sup then now() end,
     case when sup then now() end
   ) on conflict (id) do nothing;
