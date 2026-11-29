@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+.env
+.env.*
+supabase/.temp/
+# never commit staff data exports
+private/
+*.dump.json
