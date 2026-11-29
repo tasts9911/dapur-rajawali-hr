@@ -2003,8 +2003,8 @@ const _rateTextV17=rateText;
 rateText=function(hr){return isOneOff(hr)?"One-off payment (amount set by owner)":_rateTextV17(hr)};
 const _phValuesV17=phValues;
 phValues=function(sf,hr,s){const v=_phValuesV17(sf,hr,s);if(isOneOff(hr)){
- v.PAYSTMT_BM="Setiap bayaran dibuat ke akaun bank Kontraktor dan direkodkan dalam aplikasi, bersama penyata bayaran dan bukti pembayaran.";
- v.PAYSTMT_EN="Each payment is made into the Contractor's bank account and recorded in the app, with a payment statement and proof of payment.";
+ v.PAYSTMT_BM="Bayaran dibuat ke akaun bank Kontraktor, biasanya pada hari terakhir bulan berkenaan atau pada tarikh lain yang ditetapkan oleh Syarikat.";
+ v.PAYSTMT_EN="Payment is made into the Contractor's bank account, usually on the last day of the month or on another date set by the Company.";
  v.RATE_BM=v.RATE_BM&&"tiada kadar tetap";v.RATE_EN=v.RATE_EN&&"no fixed rate"}return v};
 const _readTermsV17=readTerms;
 readTerms=function(){const t=_readTermsV17();if(t.basis==="One-off"){t.rate=0;t.monthly=""}return t};
