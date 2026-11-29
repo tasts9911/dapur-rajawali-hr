@@ -2049,6 +2049,9 @@ payNowSheet=function(){let h=_payNowSheetV17();const u=S.payNowU;if(!u||!isOneOf
  h=h.replace(/<div class="row"( style="gap:18px")?>\s*<label class="check"><input type="checkbox" id="f_pnpolOffset"[\s\S]*?<\/div>/,"");
  const i=h.indexOf('<div class="card" style="background:var(--sunk);gap:8px"><h3>Adjustments</h3>');return i>0?h.slice(0,i)+oneOffBox("pn",S.f.pnAdj,true)+h.slice(i):h};
 
+
+/* keep the public position list (used by the staff registration form) in step with the masters */
+setInterval(()=>{try{if(S.mode==="admin"&&S.cfg&&S.settingsLoaded)mirrorPositions(S.cfg).catch(()=>{})}catch(e){}},20000);
 window.__startApp=()=>boot().catch(e=>{console.error(e);renderNoDb()});if(window.__appReady)window.__startApp();
 </script>
 
