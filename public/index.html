@@ -763,7 +763,7 @@ ACT.inviteHelp=()=>openModal(()=>`<div class="row between"><h2>Add staff</h2><bu
 function readTerms(){const s=S.settings;const hr=S.hr[S.openStaff]||{};const c=hr.contract||{};const st=g("f_cStart",c.start||addDays(todayStr(),1));const roles=positionNames();const sf=S.self[S.openStaff]||{};const role=g("f_role",hr.role||(roles.includes(sf.roleWanted)?sf.roleWanted:roles[0]));const pd=posDefaults(role,hr);return{role,type:g("f_type",pd.type),basis:g("f_basis",pd.basis),rate:+g("f_rate",pd.rate||0),shiftStart:g("f_shiftStart",pd.shiftStart),shiftEnd:g("f_shiftEnd",pd.shiftEnd),start:st,end:g("f_cEnd",c.end||defEnd(st)),al:+g("f_al",hr.al||s.al),sl:+g("f_sl",hr.sl||s.sl)}}
 ACT.previewContract=()=>{const u=S.openStaff;const t=readTerms();const hr={...(S.hr[u]||{}),...t,contract:{...((S.hr[u]||{}).contract||{no:"DR-DRAFT"}),start:t.start,end:t.end,issuedAt:new Date().toISOString()}};const back=modalRender;openModal(()=>`<div class="row between"><h2>Contract preview</h2><button class="btn" data-act="backStaff">Back</button></div><div class="paper-wrap">${contractHTML(S.self[u],hr,S.settings,null)}</div>`)};
 ACT.backStaff=()=>openModal(staffSheet);
-ACT.approve=async()=>{const u=S.openStaff;const t=readTerms();if(!(t.rate>0))return toast("Enter the pay rate first.");if(!t.start||!t.end||t.end<t.start)return toast("Check the contract start and end dates.");
+ACT.approve=async()=>{const u=S.openStaff;const t=readTerms();if(!(t.rate>0)&&t.basis!=="One-off")return toast("Enter the pay rate first.");if(!t.start||!t.end||t.end<t.start)return toast("Check the contract start and end dates.");
  const old=S.hr[u]||{};const year=t.start.slice(0,4);let no=old.contract&&old.contract.no,rev=1;
  if(!no){const nums=Object.values(S.hr).map(h=>h.contract&&h.contract.no).filter(Boolean).filter(n=>n.startsWith(`DR-${year}-`)).map(n=>+n.split("-")[2]||0);no=`DR-${year}-${String((nums.length?Math.max(...nums):0)+1).padStart(3,"0")}`}else rev=(old.contract.rev||1)+1;
  const doc={...old,status:"approved",role:t.role,type:t.type,basis:t.basis,rate:t.rate,shiftStart:t.shiftStart,shiftEnd:t.shiftEnd,al:t.al,sl:t.sl,leaveDecisions:old.leaveDecisions||{},contract:{no,rev,start:t.start,end:t.end,issuedAt:new Date().toISOString(),role:t.role,type:t.type,basis:t.basis,rate:t.rate,...dutiesFor(t.role),ack:ackPoints()}};
@@ -1131,7 +1131,7 @@ ADMIN.payroll=()=>{const rows=payRows();const f=S.payFilter;const want={action:[
  <div class="grid3"><div class="stat ${cnt(["super"])?"alert":""}"><span class="v num">${cnt(["super"])}</span><span class="l">Waiting for your approval</span></div><div class="stat"><span class="v num">${cnt(["head"])}</span><span class="l">With department head</span></div><div class="stat ${cnt(["topay"])?"alert":""}"><span class="v num">${cnt(["topay"])}</span><span class="l">Approved, to pay</span></div><div class="stat"><span class="v num">${cnt(["draft","rejected"])}</span><span class="l">Drafts and returned</span></div></div>
  <div class="seg">${[["action","Needs action"],["waiting","With head"],["paid","Paid"],["all","All"]].map(([k,l])=>`<button data-act="payFilter" data-k="${k}" aria-selected="${f===k}">${l}</button>`).join("")}</div>
  <div class="card tight"><div class="tw"><table class="t"><thead><tr><th>Staff</th><th>Period</th><th>Pay</th><th class="r">Days</th><th class="r">Hours</th><th class="r">Net</th><th>Status</th></tr></thead><tbody>
- ${shown.length?shown.map(r=>`<tr class="click" data-act="openPay" data-uid="${r.u}" data-id="${r.id}"><td><b>${esc(nameOf(r.u))}</b><br><span class="small muted">${esc(r.c.role)}</span></td><td>${esc(r.c.label)}<br><span class="small muted">${esc(r.c.freq)}</span></td><td class="small">${esc(r.c.basis)} · ${RM(r.c.rate)}</td><td class="r num">${r.c.worked}</td><td class="r num">${hrsFmt(r.c.hours)}</td><td class="r num"><b>${RM(r.c.net)}</b></td><td><span class="chip ${r.st.c}">${esc(r.st.t)}</span>${r.c.missing&&!r.doc?` <span class="chip bad">missed clock-out</span>`:""}</td></tr>`).join(""):`<tr><td colspan="7"><div class="empty">Nothing here. Periods appear once they end and have attendance.</div></td></tr>`}
+ ${shown.length?shown.map(r=>`<tr class="click" data-act="openPay" data-uid="${r.u}" data-id="${r.id}"><td><b>${esc(nameOf(r.u))}</b><br><span class="small muted">${esc(r.c.role)}</span></td><td>${esc(r.c.label)}<br><span class="small muted">${esc(r.c.freq)}</span></td><td class="small">${esc(r.c.basis)}${r.c.basis==="One-off"?"":" · "+RM(r.c.rate)}</td><td class="r num">${r.c.worked}</td><td class="r num">${hrsFmt(r.c.hours)}</td><td class="r num"><b>${RM(r.c.net)}</b></td><td><span class="chip ${r.st.c}">${esc(r.st.t)}</span>${r.c.missing&&!r.doc?` <span class="chip bad">missed clock-out</span>`:""}</td></tr>`).join(""):`<tr><td colspan="7"><div class="empty">Nothing here. Periods appear once they end and have attendance.</div></td></tr>`}
  </tbody></table></div></div>`};
 ACT.payFilter=el=>{S.payFilter=el.dataset.k;render()};
 ACT.openPay=el=>{S.openStaff=el.dataset.uid;S.openPid=el.dataset.id;S.f={};openModal(paySheet)};
@@ -1169,7 +1169,7 @@ ACT.leaveSubmit=async()=>{const type=g("f_lvType",(S.myHr||{}).type==="Employee"
 ACT.leaveDecide=async el=>{const u=el.dataset.uid,id=el.dataset.id,v=el.dataset.v;try{await S.db.doc(`hr/${u}`).update({leaveDecisions:{[id]:{status:v,at:new Date().toISOString(),note:""}}});if(v!=="Pending")await queueMail("leave_decided",{uid:u,leaveId:id});toast(v==="Pending"?"Moved back to pending":`Leave ${v.toLowerCase()}`);setTimeout(()=>processOutbox(false),1500)}catch(e){toast(writeErr(e))}};
 
 /* ---------- approve & issue contract (override) ---------- */
-ACT.approve=async()=>{const u=S.openStaff;const t=readTerms();if(!(t.rate>0))return toast("Enter the pay rate first.");if(!t.start||!t.end||t.end<t.start)return toast("Check the contract start and end dates.");
+ACT.approve=async()=>{const u=S.openStaff;const t=readTerms();if(!(t.rate>0)&&t.basis!=="One-off")return toast("Enter the pay rate first.");if(!t.start||!t.end||t.end<t.start)return toast("Check the contract start and end dates.");
  const T=tplForRole(t.role);if(!T)return toast(`No approved contract template for ${t.role}. Add one in System map → Contract templates.`);
  const old=S.hr[u]||{};const year=t.start.slice(0,4);let no=old.contract&&old.contract.no,rev=1;
  if(!no){const nums=Object.values(S.hr).map(h=>h.contract&&h.contract.no).filter(Boolean).filter(n=>n.startsWith(`DR-${year}-`)).map(n=>+n.split("-")[2]||0);no=`DR-${year}-${String((nums.length?Math.max(...nums):0)+1).padStart(3,"0")}`}else rev=(old.contract.rev||1)+1;
@@ -1696,21 +1696,21 @@ function detailHTML(c){if(!c.days||!c.days.length)return"";const td="padding:4px
  ${c.days.map(x=>`<tr style="${x.st==="worked"?"":"color:#8a8170"}"><td style="${td}">${fmtD(x.d)} ${DOW_BM[x.dow]}</td><td style="${td}">${esc(dayRowText(x))}${x.late?` · late ${x.late} min`:""}</td><td style="${td};font-family:monospace">${x.in?fmtT(x.in):"—"}</td><td style="${td};font-family:monospace">${x.out?fmtT(x.out):"—"}</td><td style="${td};text-align:right;font-family:monospace">${x.st==="worked"?hrsFmt(x.h):"—"}</td><td style="${td};text-align:right;font-family:monospace">${RM(x.amt||0)}</td></tr>`).join("")}
  <tr style="font-weight:700"><td style="${td}" colspan="4">${c.worked} hari bekerja × ${RM(c.dayRate)} · ${c.notWorked} hari tidak bekerja (tidak dibayar)<br><span style="font-weight:400">${c.worked} days worked × ${RM(c.dayRate)} · ${c.notWorked} days not worked (not paid)</span></td><td style="${td};text-align:right;font-family:monospace">${hrsFmt(c.hours)}</td><td style="${td};text-align:right;font-family:monospace">${RM(c.base+c.leavePay)}</td></tr></tbody></table>${c.otPay||c.phPay?`<div style="font-size:11px;color:#8a8170;margin-top:4px">Overtime and public holiday pay are shown separately under Earnings.</div>`:""}`}
 const _slipHTMLv6=slipHTML;
-slipHTML=function(u,c,s,p){c=withDays(u,c);const h=_slipHTMLv6(u,c,s,p);const sum=c.days?`<table style="width:100%;font-size:12px;background:#fff;border:1px solid #e3d6ae;margin-bottom:12px"><tr><td style="padding:6px 10px">Days in period <b>${c.daysInPeriod}</b></td><td>Days worked <b>${c.worked}</b></td><td>Not worked (not paid) <b>${c.notWorked}</b></td><td>Daily rate <b>${RM(c.dayRate)}</b></td></tr></table>`:"";
+slipHTML=function(u,c,s,p){c=withDays(u,c);const h=_slipHTMLv6(u,c,s,p);const sum=c.days&&c.basis!=="One-off"?`<table style="width:100%;font-size:12px;background:#fff;border:1px solid #e3d6ae;margin-bottom:12px"><tr><td style="padding:6px 10px">Days in period <b>${c.daysInPeriod}</b></td><td>Days worked <b>${c.worked}</b></td><td>Not worked (not paid) <b>${c.notWorked}</b></td><td>Daily rate <b>${RM(c.dayRate)}</b></td></tr></table>`:"";
  const i=h.indexOf('<div style="display:flex;gap:24px;flex-wrap:wrap">');const j=h.indexOf('<div style="margin-top:14px;background:#0f0e0b');if(i<0||j<0)return h;return h.slice(0,i)+sum+h.slice(i,j)+detailHTML(c)+h.slice(j)};
 /* PDF payslip with daily breakdown */
 function slipPdf(u,c,s,p,sf,hr,logo){c=withDays(u,c);p=p||{};const emp=c.type==="Employee";const L=pdfLayout(logo,`${emp?"Payslip":"Service fee statement"} · ${c.label||""} · ${sf.fullName||""}`);const{pdf,M,CW}=L;
  L.header(emp?"PAYSLIP":"SERVICE FEE STATEMENT",emp?"SLIP GAJI":"PENYATA FI PERKHIDMATAN",`${s.biz.legal} (${s.biz.trade}) · No. Pendaftaran / Reg. No: ${s.biz.reg}`);
  let y=L.y;pdf.text(M,y+10,sf.fullName||"",{font:"B",size:11});pdf.text(M,y+24,`NRIC ${sf.nric||""}`,{size:8.5});pdf.text(M,y+36,`${c.role} · ${c.type} · ${c.freq||""} payslip`,{size:8.5});
  const R=M+CW;pdf.text(R,y+10,`Period: ${c.label||""}`,{font:"B",size:9.5,align:"right"});pdf.text(R,y+24,`Bank: ${sf.bankName||""} ${sf.bankAcc||""}`,{size:8.5,align:"right"});pdf.text(R,y+36,hr?cidOf(hr):"",{size:8.5,align:"right"});if(p.paidAt)pdf.text(R,y+48,`Paid ${fmtD(p.paidAt.slice(0,10))}${p.paidRef?" · Ref "+p.paidRef:""}`,{size:8.5,align:"right"});
- y+=60;const boxes=c.days?[["Days in period",c.daysInPeriod],["Days worked",c.worked],["Not worked (not paid)",c.notWorked],["Daily rate",RM(c.dayRate)],["Hours",hrsFmt(c.hours)]]:[["Days worked",c.worked],["Hours",hrsFmt(c.hours)],["Overtime",hrsFmt(c.ot)+" h"],["Late",c.late+" min"],["Unpaid days",c.unpaidDays]];
+ y+=60;const boxes=c.basis==="One-off"?[["Payment","One-off"],["Amount",RM(c.base)],["Days attended",c.worked],["Hours",hrsFmt(c.hours)],["Days in period",c.daysInPeriod]]:c.days?[["Days in period",c.daysInPeriod],["Days worked",c.worked],["Not worked (not paid)",c.notWorked],["Daily rate",RM(c.dayRate)],["Hours",hrsFmt(c.hours)]]:[["Days worked",c.worked],["Hours",hrsFmt(c.hours)],["Overtime",hrsFmt(c.ot)+" h"],["Late",c.late+" min"],["Unpaid days",c.unpaidDays]];
  pdf.rect(M,y,CW,24,{fill:"#fbf7ec",stroke:"#e3d6ae"});boxes.forEach((x,i)=>{const cx=M+8+i*(CW/5);pdf.text(cx,y+15,x[0]+" ",{size:7.6,color:PDF_MUTED});pdf.text(cx+textW(x[0]+" ","R",7.6),y+15,String(x[1]),{font:"B",size:8.4})});
  y+=40;const col=(CW-24)/2;const earn=[[c.baseLabel,c.base]];if(c.otPay)earn.push([`Overtime ${hrsFmt(c.ot)} h × ${RM(c.hourlyEq)} × ${s.otRate}`,c.otPay]);if(c.leavePay)earn.push([`Paid leave ${c.paidLeaveDays} day(s) × ${RM(c.dayRate)}`,c.leavePay]);if(c.phPay)earn.push([`Public holiday work ${c.phWorked} day(s)`,c.phPay]);(c.adjustments||[]).filter(a=>+a.amount>0).forEach(a=>earn.push([a.label,+a.amount]));
  const ded=[];if(emp)ded.push(["EPF (11%)",c.epfEe],["SOCSO",c.socsoEe],["EIS",c.eisEe]);(c.adjustments||[]).filter(a=>+a.amount<0).forEach(a=>ded.push([a.label,-a.amount]));
  const table=(x,title,rows,totL,tot,neg)=>{let yy=y;pdf.text(x,yy+9,title,{font:"B",size:9.5,color:PDF_GOLD});yy+=16;if(!rows.length){pdf.text(x,yy+9,"None",{size:8.5,color:PDF_MUTED});yy+=16}rows.forEach(([l,val])=>{const ls=wrapRich(l,col-90,8.5);ls.forEach((ln,k)=>drawRuns(pdf,x,yy+9+k*11,ln,8.5,PDF_INK));pdf.text(x+col,yy+9,(neg?"- ":"")+RM(val),{size:8.5,align:"right"});yy+=Math.max(1,ls.length)*11+5;pdf.line(x,yy-2,x+col,yy-2,{color:"#eeeeee"})});pdf.text(x,yy+10,totL,{font:"B",size:9});pdf.text(x+col,yy+10,RM(tot),{font:"B",size:9,align:"right"});return yy+18};
  const e1=table(M,"Earnings / Pendapatan",earn,"Gross / Kasar",c.gross),e2=table(M+col+24,"Deductions / Potongan",ded,"Total deductions",c.statutory+c.subSum,true);y=Math.max(e1,e2)+10;
  pdf.rect(M,y,CW,30,{fill:"#0f0e0b"});pdf.text(M+12,y+19,"NET PAY / BAYARAN BERSIH",{font:"B",size:11.5,color:"#e2b649"});pdf.text(M+CW-12,y+19,RM(c.net),{font:"B",size:13,color:"#e2b649",align:"right"});L.y=y+46;
- if(c.days&&c.days.length){const cols=[[M,"Tarikh / Date",0],[M+92,"Status",0],[M+268,"Masuk / In",0],[M+332,"Keluar / Out",0],[M+CW-70,"Jam / Hours",1],[M+CW,"Bayaran / Pay",1]];const head=()=>{pdf.rect(M,L.y,CW,16,{fill:"#fbf7ec"});cols.forEach(([x,t,r])=>pdf.text(r?x-4:x+4,L.y+11,t,{font:"B",size:7.6,color:PDF_GOLD,align:r?"right":"left"}));L.y+=16};
+ if(c.days&&c.days.length&&c.basis!=="One-off"){const cols=[[M,"Tarikh / Date",0],[M+92,"Status",0],[M+268,"Masuk / In",0],[M+332,"Keluar / Out",0],[M+CW-70,"Jam / Hours",1],[M+CW,"Bayaran / Pay",1]];const head=()=>{pdf.rect(M,L.y,CW,16,{fill:"#fbf7ec"});cols.forEach(([x,t,r])=>pdf.text(r?x-4:x+4,L.y+11,t,{font:"B",size:7.6,color:PDF_GOLD,align:r?"right":"left"}));L.y+=16};
   L.ensure(c.days.length*12.2+60>L.BOT-L.y&&c.days.length<=34?L.BOT:40);pdf.text(M,L.y+9,"Butiran harian / Daily breakdown",{font:"B",size:9.5,color:PDF_GOLD});L.y+=15;head();
   c.days.forEach(x=>{if(L.ensure(12.2))head();const col_=x.st==="worked"?PDF_INK:PDF_MUTED;const yy=L.y+9;pdf.text(M+4,yy,`${fmtD(x.d)} ${DOW_BM[x.dow]}`,{size:8,color:col_});pdf.text(M+96,yy,dayRowText(x)+(x.late?` · late ${x.late} min`:""),{size:8,color:col_});pdf.text(M+272,yy,x.in?fmtT(x.in):"-",{size:8,color:col_});pdf.text(M+336,yy,x.out?fmtT(x.out):"-",{size:8,color:col_});pdf.text(M+CW-74,yy,x.st==="worked"?hrsFmt(x.h):"-",{size:8,color:col_,align:"right"});pdf.text(M+CW-4,yy,RM(x.amt||0),{size:8,color:col_,align:"right"});L.y+=12.2;pdf.line(M,L.y,M+CW,L.y,{color:"#eeeeee"})});
   L.ensure(30);pdf.rect(M,L.y,CW,28,{fill:"#fbf7ec"});pdf.text(M+4,L.y+11,`${c.worked} hari bekerja x ${RM(c.dayRate)} · ${c.notWorked} hari tidak bekerja (tidak dibayar)`,{font:"B",size:8});pdf.text(M+4,L.y+22,`${c.worked} days worked x ${RM(c.dayRate)} · ${c.notWorked} days not worked (not paid)`,{size:8});pdf.text(M+CW-4,L.y+16,RM(c.base+c.leavePay),{font:"B",size:9,align:"right"});L.y+=32}
@@ -1989,6 +1989,65 @@ attSheet=function(){let h=_attSheetV16d();const u=S.openStaff,m=S.attMonth;
  if(S.f.filledFrom&&S.f.editDay)h=h.replace('<p class="tiny muted">Leave clock out empty',`<p class="small" style="color:var(--gold)">Filled from ${fmtD(m+"-"+S.f.filledFrom)} (the day above). Change anything before saving.</p><p class="tiny muted">Leave clock out empty`);
  return h.replace(/<button class="btn sm" data-act="editDay" data-d="(\d\d)">Add<\/button>/g,(all,dd)=>{const p=prevFill(u,m,dd);return p?`<span class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap"><button class="btn sm" data-act="copyAbove" data-d="${dd}" title="Copy ${p.in}–${p.out||"?"} from ${fmtD(m+"-"+p.from)}">Same as above</button>${all}</span>`:all})};
 ACT.copyAbove=async el=>{const u=S.openStaff,m=S.attMonth,dd=el.dataset.d;const p=prevFill(u,m,dd);if(!p)return;S.f={editDay:dd,f_eIn:p.in,f_eOut:p.out,f_eNote:p.note};await ACT.saveDay()};
+
+/* ================= V17: "One-off" pay basis (Marketing / Operation Manager) =================
+   No daily or monthly rate. The owner decides one payment per month; it is entered on the pay sheet
+   or in Pay now, approved, paid with proof and recorded with a payslip like everyone else. */
+if(!PAY_FREQS.includes("One-off"))PAY_FREQS.push("One-off");
+const isOneOff=hr=>!!(hr&&hr.basis==="One-off");
+const _freqOfV17=freqOf;
+freqOf=function(hr){return isOneOff(hr)?"Monthly":_freqOfV17(hr)};
+const _rateWordsV17=rateWords;
+rateWords=function(hr){return isOneOff(hr)?["Bayaran sekali (one-off) sebulan; amaun ditentukan oleh Syarikat","One-off payment per month; amount set by the Company"]:_rateWordsV17(hr)};
+const _rateTextV17=rateText;
+rateText=function(hr){return isOneOff(hr)?"One-off payment (amount set by owner)":_rateTextV17(hr)};
+const _phValuesV17=phValues;
+phValues=function(sf,hr,s){const v=_phValuesV17(sf,hr,s);if(isOneOff(hr)){
+ v.PAYSTMT_BM="Setiap bayaran dibuat ke akaun bank Kontraktor dan direkodkan dalam aplikasi, bersama penyata bayaran dan bukti pembayaran.";
+ v.PAYSTMT_EN="Each payment is made into the Contractor's bank account and recorded in the app, with a payment statement and proof of payment.";
+ v.RATE_BM=v.RATE_BM&&"tiada kadar tetap";v.RATE_EN=v.RATE_EN&&"no fixed rate"}return v};
+const _readTermsV17=readTerms;
+readTerms=function(){const t=_readTermsV17();if(t.basis==="One-off"){t.rate=0;t.monthly=""}return t};
+/* one-off amount travels as an adjustment flagged oneoff; pay = that amount */
+const oneOffOf=adj=>(adj||[]).find(a=>a&&a.oneoff);
+const _computePeriodV17=computePeriod;
+computePeriod=function(u,from,to,adj){const hr=S.hr[u];if(!isOneOff(hr))return _computePeriodV17(u,from,to,adj);
+ const oo=oneOffOf(adj);const rest=(adj||[]).filter(a=>!a.oneoff);S.hr[u]={...hr,rate:0,monthly:""};let c;try{c=_computePeriodV17(u,from,to,rest)}finally{S.hr[u]=hr}
+ const amt=oo?r2(+oo.amount||0):0;
+ Object.assign(c,{basis:"One-off",freq:"Monthly",rate:0,dayRate:0,hourlyEq:0,ot:0,otPay:0,base:amt,oneOff:amt,oneOffNote:oo&&oo.note||"",
+  baseLabel:oo?`One-off payment${oo.note?" · "+oo.note:""}`:"One-off payment: not set yet",gross:r2(c.gross-c.otPay+amt),net:r2(c.net-c.otPay+amt)});
+ c.days&&c.days.forEach(x=>{x.amt=0;x.otAmt=0});return c};
+const _detailHTMLV17=detailHTML;
+detailHTML=function(c){return c&&c.basis==="One-off"?`<div style="font-size:11px;color:#8a8170;margin-top:10px">Bayaran sekali — amaun ditentukan oleh Syarikat. Kehadiran: ${c.worked} hari, ${hrsFmt(c.hours)} jam (untuk rekod sahaja). / One-off payment — amount set by the Company. Attendance: ${c.worked} days, ${hrsFmt(c.hours)} hours (record only).</div>`:_detailHTMLV17(c)};
+/* periods: the latest ended monthly cycle, even with no attendance; hidden once something was paid for it */
+const _duePeriodsV17=duePeriods;
+duePeriods=function(u){const hr=S.hr[u];if(!isOneOff(hr))return _duePeriodsV17(u);if(!hr.contract||hr.status==="rejected")return[];
+ const t=todayStr(),start=hr.contract.start||t,end=hr.contract.end||"9999-12-31";const out=[];let m=addMonths(start.slice(0,7),+start.slice(8)>CUT()?1:0);
+ for(let i=0;i<60;i++){const pe=`${m}-${pad(CUT())}`,ps=`${addMonths(m,-1)}-${pad(CUT()+1)}`;if(ps>end||pe>=t)break;const from=ps<start?start:ps,to=pe>end?end:pe;out.push({id:`${from}_${to}`,from,to,freq:"Monthly",label:periodLabel(from,to,"Monthly")});m=addMonths(m,1)}
+ return out.slice(-1)};
+const _payRowsV17=payRows;
+payRows=function(){const base=_payRowsV15();return base.filter(r=>{const hr=S.hr[r.u];if(!isOneOff(hr))return r.doc||r.c.worked>0;if(r.doc)return true;
+ return!Object.values(S.payDocs[r.u]||{}).some(d=>d.status!=="rejected"&&d.from<=r.to&&d.to>=r.from)})};
+/* amount box on the pay sheet and in Pay now */
+function oneOffBox(ctx,adj,editable){const oo=oneOffOf(adj);if(!editable)return"";
+ return`<div class="card" style="background:var(--gold-soft,#F4E7C6);gap:8px"><h3>One-off payment</h3><p class="small">No daily or monthly rate for this position. Enter what you're paying for this period; it's recorded with a payslip like everyone else.</p>
+ <div class="form">${inp("f_ooAmt","Amount (RM)",oo?String(oo.amount):"",{type:"number",attrs:'step="0.01" min="0"'})}${inp("f_ooNote","What it's for (optional)",oo?oo.note||"":"",{ph:"e.g. November marketing work"})}</div>
+ <div class="row"><button class="btn sm gold" data-act="ooSet" data-ctx="${ctx}">${oo?"Update amount":"Set amount"}</button>${oo?`<span class="small">Set: <b>${RM(oo.amount)}</b></span>`:""}</div></div>`}
+function ooApply(list,amt,note,label){const rest=(list||[]).filter(a=>!a.oneoff);return amt>0?[{label:`One-off payment${note?" · "+note:""}`,amount:r2(amt),note,oneoff:true},...rest]:rest}
+ACT.ooSet=el=>{const amt=Math.abs(+g("f_ooAmt",0));const note=String(g("f_ooNote","")).trim();
+ if(el.dataset.ctx==="pn"){S.f.pnAdj=ooApply(S.f.pnAdj,amt,note);delete S.f.f_ooAmt;delete S.f.f_ooNote;openModal(payNowSheet)}
+ else{const doc=(S.payDocs[S.openStaff]||{})[S.openPid];const adj=ooApply((doc&&doc.adjustments)||S.f.draftAdj||[],amt,note);if(doc)doc.adjustments=adj;S.f={draftAdj:adj};openModal(paySheet)}
+ toast(amt>0?`One-off payment set: ${RM(amt)}`:"One-off payment cleared")};
+const _paySheetV17=paySheet;
+paySheet=function(){let h=_paySheetV17();const u=S.openStaff;if(!isOneOff(S.hr[u]))return h;const doc=(S.payDocs[u]||{})[S.openPid];const editable=!doc||doc.status==="rejected";
+ const adj=(doc&&doc.adjustments)||S.f.draftAdj||[];const box=oneOffBox("ps",adj,editable);const i=h.indexOf('<div class="card" style="background:var(--sunk)"><h3>Adjustments</h3>');
+ h=i>0?h.slice(0,i)+box+h.slice(i):h.replace('<div class="paper-wrap">',box+'<div class="paper-wrap">');
+ return h.replace(/<div class="row"( style="gap:18px")?>\s*<label class="check"><input type="checkbox" id="f_pspolOffset"[\s\S]*?<\/div>/,"")};
+const _payNowSheetV17=payNowSheet;
+payNowSheet=function(){let h=_payNowSheetV17();const u=S.payNowU;if(!u||!isOneOff(S.hr[u]))return h;
+ h=h.replace(/<span class="v num">[^<]*<\/span><span class="l">Daily rate<\/span>/,'<span class="v num">One-off</span><span class="l">Payment type</span>').replace(/<span class="l">Days to pay<\/span>/,'<span class="l">Days attended</span>');
+ h=h.replace(/<div class="row"( style="gap:18px")?>\s*<label class="check"><input type="checkbox" id="f_pnpolOffset"[\s\S]*?<\/div>/,"");
+ const i=h.indexOf('<div class="card" style="background:var(--sunk);gap:8px"><h3>Adjustments</h3>');return i>0?h.slice(0,i)+oneOffBox("pn",S.f.pnAdj,true)+h.slice(i):h};
 
 window.__startApp=()=>boot().catch(e=>{console.error(e);renderNoDb()});if(window.__appReady)window.__startApp();
 </script>
