@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
       if (!isVendor && !isOrderer) return json({ error: "Not allowed" }, 403);
       const fmt = (d: string) => new Date(d + "T00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
       const rm = (n: number) => "RM " + (Math.round((+n || 0) * 100) / 100).toFixed(2);
-      const lines = (po.lines || []).map((l: any) => `- ${l.name}: ${l.qty} ${l.unit || ""} @ ${rm(l.price)}`).join("\n");
+      const lines = (po.lines || []).map((l: any) => `- ${l.name}: ${l.qty} ${l.unit || ""}${l.price ? " @ " + rm(l.price) : ""}${l.stockNow != null && !isVendor && body.event === "review" ? " (in stock now: " + l.stockNow + ")" : ""}`).join("\n");
       const ev = String(body.event || "");
       let to: string[] = [], subject = "", text = "";
       if (isVendor && ["accepted", "delivered"].includes(ev)) {
@@ -83,8 +83,8 @@ Deno.serve(async (req) => {
       } else if (isOrderer && ev === "review") {
         const { data: mgrs } = await svc.from("members").select("email").eq("status", "approved").or("role.eq.super,gro_access.eq.manage");
         to = list((mgrs || []).map((m: { email: string }) => m.email));
-        subject = `Perlu kelulusan / Approval needed: ${po.no} — ${po.vendorName}`;
-        text = `${po.byName || "Head of Chef"} submitted grocery order ${po.no} for ${po.vendorName}, delivery ${fmt(po.deliverOn)}.\n\n${lines}\nEstimated total: ${rm(po.estTotal)}${po.note ? "\nNote: " + po.note : ""}\n\nReview and approve (it is sent to the vendor only after approval): ${SITE}`;
+        subject = `Perlu kelulusan / Approval needed: ${po.no} — deliver ${fmt(po.deliverOn)}`;
+        text = `${po.byName || "Head of Chef"} submitted grocery order ${po.no} for delivery on ${fmt(po.deliverOn)}. Choose the vendor and approve it in the app.\n\n${lines}\nEstimated total: ${rm(po.estTotal)}${po.note ? "\nNote: " + po.note : ""}\n\nReview and approve (it is sent to the vendor only after approval): ${SITE}`;
       } else if (lvl >= 3 && ["approved", "rejected"].includes(ev)) {
         const { data: by } = await svc.from("members").select("email").eq("app_uid", po.by).maybeSingle();
         to = list([by && by.email]);
