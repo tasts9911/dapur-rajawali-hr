@@ -4,7 +4,8 @@
   "use strict";
   const me = () => window.__drMe || {};
   const sbc = () => window.__sb;
-  const canOrder = () => !!(S.isOwner || me().can_order);
+  const groLevel = () => { const m = me(); if (S.viewAs || m.status !== "approved" || m.role === "vendor") return 0; if (m.role === "super") return 3; return m.gro_access === "manage" ? 3 : m.gro_access === "order" || m.can_order ? 2 : m.gro_access === "view" ? 1 : 0; };
+  const canView = () => groLevel() >= 1, canOrder = () => groLevel() >= 2, canManage = () => groLevel() >= 3;
   const nowIso = () => new Date().toISOString();
   const rid = (n = 6) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
   const r2 = (x) => Math.round((+x || 0) * 100) / 100;
@@ -20,7 +21,7 @@
     mxSave: "Changed access matrix", flowSave: "Changed approval flow", tplSave: "Saved a contract template", tplApprove: "Approved a contract template", addAdj: "Added a pay adjustment",
     delAdj: "Removed a pay adjustment", ooSet: "Set a one-off payment", finalise: "Finalised a payslip", finaliseAll: "Finalised payslips", resendSlip: "Resent a payslip", resendMail: "Resent an email",
     addHol: "Added a public holiday", delHol: "Removed a public holiday", resetHolYes: "Reset public holidays", pnSaveDraft: "Saved a Pay now draft", saveDraftTerms: "Saved contract terms draft",
-    archToggle: "Changed archive", ackSave: "Changed acknowledgements", emSave: "Changed email events",
+    archToggle: "Changed archive", stockSave: "Counted stock", poApprove: "Approved grocery order", poReject: "Returned grocery order", poSend: "Sent grocery order", paySave: "Recorded vendor payment", venDecide: "Decided vendor registration", vendToggle: "Changed vendor status", itSave: "Added grocery item", ackSave: "Changed acknowledgements", emSave: "Changed email events",
   };
   const SKIP = new Set(["tab", "stab", "close", "scrim", "refresh", "pickMonth"]);
   const human = (k) => k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
@@ -31,10 +32,11 @@
       if (s[0] === "hr" && s[2] === "pay" && s[3]) detail = "Pay " + s[3].replace("_", " to "); if (s[2] === "att" && s[3]) detail = detail || "Attendance " + s[3]; }
     window.__drLog && window.__drLog(action, { about: about || undefined, aboutName: about ? nameOf(about) : undefined, detail: detail || undefined, ref: ctx.paths.slice(0, 4) });
   }
+  if (window.__drLog && !window.__drLog.__w) { const _l = window.__drLog; window.__drLog = function (a, x) { if (window.__drCtx) window.__drCtx.logged = true; return _l(a, x); }; window.__drLog.__w = true; }
   function wrapActs() {
     for (const k of Object.keys(ACT)) { const f = ACT[k]; if (typeof f !== "function" || f.__w || SKIP.has(k)) continue;
       const w = async function (el, ev) { const ctx = { name: k, paths: [], el: el && el.dataset ? { ...el.dataset } : {} }; const prev = window.__drCtx; window.__drCtx = ctx;
-        try { return await f.call(this, el, ev); } finally { window.__drCtx = prev; if (ctx.paths.length && !ctx.paths.every((p) => p.startsWith("log/"))) logCtx(ctx); } };
+        try { return await f.call(this, el, ev); } finally { window.__drCtx = prev; if (!ctx.logged && ctx.paths.length && !ctx.paths.every((p) => p.startsWith("log/"))) logCtx(ctx); } };
       w.__w = true; ACT[k] = w; }
   }
   S.logs = null;
@@ -70,22 +72,24 @@
   staffSheet = function () { const h = _staffSheet(); const u = S.openStaff; if (!S.self[u]) return h;
     return `<div class="row" style="gap:8px;margin-bottom:8px"><button class="btn sm" data-act="viewAs" data-uid="${esc(u)}">👁 View their portal</button><span class="tiny muted">See exactly what ${esc(nameOf(u).split(" ")[0])} sees. View only.</span></div>` + h; };
 
-  /* ======================= GROCERIES (orders) & VENDORS ======================= */
+  /* ======================= GROCERIES (orders, stock) & VENDORS ======================= */
   const VD = () => window.__drVend || { SUPPLY_CATS: [], PAY_TERMS: [["COD", "COD"]], VTYPE: {}, catName: (k) => k, termName: (t) => t || "COD" };
   const CATN = { V: "Sayur & herba", B: "Buah", A: "Ayam, daging & telur", L: "Ikan & makanan laut", K: "Barang kering", R: "Rempah, sos & perasa", S: "Susu, santan & sejuk beku", M: "Minuman & ais", P: "Pembungkusan & pakai buang", G: "Gas memasak", C: "Bahan pencuci", O: "Lain-lain", F: "Fresh & eggs", D: "Dry goods" };
+  const CAT_LIST = () => Object.entries(CATN).filter(([k]) => !"FD".includes(k));
   const UNITS = ["kg", "g", "pcs", "biji", "ikat", "paket", "pek", "botol", "tin", "kotak", "karton", "papan", "beg", "guni", "keping", "tong", "L", "ml"];
-  const ST = { sent: ["Waiting for vendor", "warn"], accepted: ["Accepted by vendor", "info"], delivered: ["Delivered — check it", "gold"], received: ["Received", "ok"], issue: ["Problem reported", "bad"], cancelled: ["Cancelled", ""] };
+  const ST = { review: ["Waiting for owner approval", "warn"], rejected: ["Returned — needs changes", "bad"], sent: ["Sent — waiting for vendor", "info"], accepted: ["Accepted by vendor", "info"], delivered: ["Delivered — check it", "gold"], received: ["Received", "ok"], issue: ["Problem reported", "bad"], cancelled: ["Cancelled", ""] };
+  const LEVEL_NAME = { 0: "No access", 1: "View only", 2: "Order & stock", 3: "Manage (approve, vendors, payments)" };
   const mmm = (d) => (d ? new Date(d.slice(0, 10) + "T00:00").toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "");
-  S.gro = { items: [], vendors: {}, prices: {}, orders: {}, ready: false };
+  S.gro = { items: [], vendors: {}, prices: {}, orders: {}, stock: null, ready: false };
   let groStarted = false;
   const parseItems = (arr) => (arr || []).map((r) => (Array.isArray(r) ? { id: r[0], name: r[1], unit: r[2], packQty: r[3], packPrice: r[4], note: r[5] || "", cat: r[6] || "O", per: r[3] && r[4] ? r2(r[4] / r[3]) : null, last: r[7] != null ? { price: r[7], unit: r[8], at: r[9] } : null } : r));
-  const itemRows = () => S.gro.items.map((i) => [i.id, i.name, i.unit, i.packQty || 1, i.packPrice == null ? null : i.packPrice, i.note || "", i.cat || "O"].concat(i.last ? [i.last.price, i.last.unit, i.last.at] : []));
   function startGro() {
-    if (groStarted || !canOrder() || !S.db) return; groStarted = true; const db = S.db;
+    if (groStarted || !canView() || !S.db) return; groStarted = true; const db = S.db;
     sub("groItems", () => db.doc("cat/items").onSnapshot((s) => { const d = s.exists ? s.data() : {}; S.gro.items = parseItems(d.items); S.gro.ready = true; softRender(); }, err));
     sub("groVend", () => db.collection("vend").onSnapshot((q) => { const o = {}; q.docs.forEach((d) => (o[d.id] = { uid: d.id, ...d.data() })); S.gro.vendors = o; Object.keys(o).forEach((u) => sub("groPrice:" + u, () => db.doc(`vend/${u}/prices`).onSnapshot((s) => { S.gro.prices[u] = (s.exists && s.data().items) || {}; softRender(); }, err))); softRender(); }, err));
     sub("groPO", () => db.collection("po").onSnapshot((q) => { const o = {}; q.docs.forEach((d) => (o[d.id] = { id: d.id, ...d.data() })); S.gro.orders = o; softRender(); }, err));
-    if (S.isOwner) loadVendRegs();
+    sub("groStock", () => db.doc("stock/current").onSnapshot((s) => { S.gro.stock = s.exists ? s.data() : { items: {}, freq: "daily" }; softRender(); }, err));
+    if (canManage()) loadVendRegs();
   }
   const item = (id) => S.gro.items.find((i) => i.id === id);
   const vName = (u) => { const v = S.gro.vendors[u] || {}; return v.bizName || v.name || "Vendor"; };
@@ -97,127 +101,227 @@
   const dueOf = (o) => { const t = termsOf(o); return addDays(o.deliverOn, t === "COD" ? 0 : +t || 0); };
   const payable = (o) => ["delivered", "received", "issue"].includes(o.status);
   const isPaid = (o) => o.payment && o.payment.status === "paid";
-  function payChip(o) { if (!payable(o)) return ""; if (isPaid(o)) return `<span class="chip ok">Paid ${fmtD(o.payment.date)}</span>`; const due = dueOf(o), t = todayStr();
-    return due < t ? `<span class="chip bad">Overdue · due ${fmtD(due)}</span>` : `<span class="chip warn">Unpaid · due ${fmtD(due)}</span>`; }
-  function lastLine(id, vu) { const it = item(id); const bits = [];
+  function payChip(o) { if (!payable(o)) return ""; if (isPaid(o)) return `<span class="chip ok">Paid ${fmtD(o.payment.date)}</span>`; const due = dueOf(o);
+    return due < todayStr() ? `<span class="chip bad">Overdue · due ${fmtD(due)}</span>` : `<span class="chip warn">Unpaid · due ${fmtD(due)}</span>`; }
+  function lastBought(id) { let lb = null; Object.values(S.gro.orders).forEach((o) => (o.supply ? o.supply.lines : []).forEach((l) => { if (l.id === id && (!lb || o.deliverOn > lb.at)) lb = { price: l.price, unit: l.unit, at: o.deliverOn, v: o.vendorName }; }));
+    const it = item(id); return lb || (it && it.last ? { ...it.last, v: "Groceries Log" } : null); }
+  function lastLine(id, vu) { const it = item(id); const bits = []; const st = ((S.gro.stock || {}).items || {})[id];
+    if (st && st.qty != null) bits.push(`in stock ${r2(st.qty)} ${esc((it && it.unit) || "")}`);
     const vp = vu && (S.gro.prices[vu] || {})[id]; if (vp && vp.price > 0 && vp.at) bits.push(`vendor price RM ${(+vp.price).toFixed(2)} (${mmm(vp.at)})`);
-    let lb = null; Object.values(S.gro.orders).forEach((o) => (o.supply ? o.supply.lines : []).forEach((l) => { if (l.id === id && (!lb || o.deliverOn > lb.at)) lb = { price: l.price, unit: l.unit, at: o.deliverOn }; }));
-    lb = lb || (it && it.last); if (lb) bits.push(`last bought RM ${(+lb.price).toFixed(2)}/${esc(lb.unit || (it && it.unit) || "")} (${mmm(lb.at)})`);
+    const lb = lastBought(id); if (lb) bits.push(`last bought RM ${(+lb.price).toFixed(2)}/${esc(lb.unit || (it && it.unit) || "")} (${mmm(lb.at)})`);
     return bits.length ? `<div class="tiny muted">${bits.join(" · ")}</div>` : ""; }
   async function notify(id, event) { try { const r = await sbc().functions.invoke("send-mail", { body: { kind: "po_event", id, event } }); if (r.error) throw r.error; } catch (_) { toast("Saved. The email notification didn't send."); } }
 
+  /* ---- item search (one name per item: type "cili" to see every cili item) ---- */
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const squash = (s) => norm(s).replace(/ /g, "");
+  function lev(a, b) { if (Math.abs(a.length - b.length) > 3) return 9; const d = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; }
+  function findItems(q) { const toks = norm(q).split(" ").filter(Boolean); if (!toks.length) return [];
+    return S.gro.items.filter((i) => { const h = norm(i.name + " " + i.note); return toks.every((t) => h.includes(t)); }).sort((a, b) => (norm(b.name).startsWith(toks[0]) ? 1 : 0) - (norm(a.name).startsWith(toks[0]) ? 1 : 0) || a.name.localeCompare(b.name)).slice(0, 12); }
+  function similarItems(name) { const s = squash(name), n = norm(name); if (!s) return [];
+    return S.gro.items.filter((i) => { const t = squash(i.name), tn = norm(i.name.replace(/\(.*?\)/g, "")); return t === s || (s.length >= 4 && (t.includes(s) || s.includes(squash(tn)))) || lev(s, squash(tn)) <= 2 || n.split(" ").some((w) => w.length >= 4 && tn.split(" ").includes(w)); }).slice(0, 8); }
+  const pickBox = (ctx, i, ph) => `<div class="pick" style="position:relative"><input data-pick="${ctx}" data-i="${i}" placeholder="${esc(ph || "Type to search, e.g. cili")}" autocomplete="off" style="width:100%"><div class="pick-list" style="display:flex;flex-direction:column;gap:2px;margin-top:4px"></div></div>`;
+  function pickListHtml(ctx, i, q) { const hits = findItems(q); const exact = hits.some((h) => squash(h.name) === squash(q));
+    let h = hits.map((x) => `<button type="button" class="btn sm ghost" style="justify-content:flex-start;text-align:left" data-act="pickItem" data-ctx="${ctx}" data-i="${i}" data-id="${esc(x.id)}">${esc(x.name)} <span class="tiny muted">· ${esc(x.unit)} · ${esc(CATN[x.cat] || "")}</span></button>`).join("");
+    if (!hits.length && norm(q).length >= 2) h += `<span class="tiny muted">No item called “${esc(q)}”.</span>`;
+    if (ctx === "po" && !exact && norm(q).length >= 3) h += `<button type="button" class="btn sm" style="justify-content:flex-start" data-act="pickNew" data-i="${i}" data-q="${esc(q)}">➕ New item “${esc(q)}” (only if it's not in the list above)</button>`;
+    return h; }
+  document.addEventListener("input", (e) => { const t = e.target; if (!t.dataset || !t.dataset.pick) return; const box = t.parentElement.querySelector(".pick-list"); if (box) box.innerHTML = t.value.trim() ? pickListHtml(t.dataset.pick, t.dataset.i, t.value) : ""; });
+  ACT.pickItem = (el) => { const { ctx, i, id } = el.dataset;
+    if (ctx === "po") { const l = S.f.po.lines[+i]; if (S.f.po.lines.some((x, k) => k !== +i && x.item === id)) return toast("That item is already in this order — change its quantity instead."); l.item = id; drawModal(); }
+    else if (ctx === "stock") { S.stockAdd = Array.from(new Set([...(S.stockAdd || []), id])); render(); } };
+  ACT.pickNew = (el) => { const l = S.f.po.lines[+el.dataset.i]; const q = el.dataset.q.trim(); l.item = "__new"; l.nname = q.replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()); l.ncat = "O"; l.nunit = "kg"; l.sure = false; drawModal(); };
+
+  /* ---- stock ---- */
+  const stockOf = () => S.gro.stock || { items: {}, freq: "daily" };
+  function stockState() { const s = stockOf(); const last = s.lastCountAt; const t = todayStr(); if (!last) return { ok: false, msg: "No stock count yet" };
+    const d = last.slice(0, 10), localD = ymdLocal(last); const ok = s.freq === "weekly" ? localD >= addDays(t, -6) : localD === t;
+    return { ok, msg: ok ? `Counted ${fmtDT(last)}` : `Last counted ${fmtDT(last)} — ${s.freq === "weekly" ? "more than a week ago" : "not today"}`, d }; }
+  function ymdLocal(iso) { const x = new Date(iso); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; }
+  const trackedIds = () => { const s = stockOf(); const ids = new Set(Object.keys(s.items || {})); (S.stockAdd || []).forEach((i) => ids.add(i)); return [...ids].filter(item); };
+  function stockView() {
+    const s = stockOf(); const st = stockState(); const can = canOrder(); const ids = trackedIds(); const m = todayStr().slice(0, 7);
+    const spendM = {}; Object.values(S.gro.orders).filter((o) => (o.deliverOn || "").startsWith(m) && o.supply).forEach((o) => o.supply.lines.forEach((l) => (spendM[l.id] = (spendM[l.id] || 0) + l.qty * l.price)));
+    let totVal = 0;
+    const rows = ids.map(item).sort((a, b) => (a.cat || "").localeCompare(b.cat || "") || a.name.localeCompare(b.name)).map((it) => { const r = (s.items || {})[it.id] || {}; const lb = r.lastBuy || lastBought(it.id); const price = lb ? +lb.price : it.per || 0; const val = r.qty != null ? r.qty * price : 0; totVal += val;
+      const cur = S.f["stk_" + it.id] !== undefined ? S.f["stk_" + it.id] : r.qty != null ? r.qty : "";
+      return `<tr><td>${esc(it.name)}<div class="tiny muted">${esc(CATN[it.cat] || "")}</div></td><td>${esc(it.unit)}</td>
+        <td style="width:110px">${can ? `<input type="number" min="0" step="0.01" data-stk="${esc(it.id)}" value="${esc(cur)}" style="width:100%" placeholder="count">` : `<b>${r.qty != null ? r2(r.qty) : "—"}</b>`}${r.countedAt ? `<div class="tiny muted">counted ${fmtD(r.countedAt)}</div>` : ""}${r.addedSinceCount ? `<div class="tiny">+${r2(r.addedSinceCount)} delivered since</div>` : ""}</td>
+        <td class="small">${lb ? `${r2(lb.qty || 0) ? r2(lb.qty) + " " + esc(lb.unit || it.unit) + " @ " : ""}RM ${(+lb.price).toFixed(2)}<div class="tiny muted">${esc(lb.v || lb.vendor || "")} · ${fmtD(lb.at)}</div>` : "—"}</td>
+        <td class="r num">${val ? RM(val) : "—"}</td><td class="r num">${spendM[it.id] ? RM(spendM[it.id]) : "—"}</td></tr>`; }).join("");
+    return `<div class="card" style="gap:8px;margin-top:8px;background:var(--sunk)"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><b>Stock count</b> ${st.ok ? `<span class="chip ok">Up to date</span>` : `<span class="chip bad">Count needed</span>`}<div class="small muted">${esc(st.msg)}${s.lastCountByName ? " by " + esc(s.lastCountByName) : ""}. New orders are blocked until the stock is counted ${s.freq === "weekly" ? "(once a week)" : "(every day)"}.</div></div>
+      ${can ? `<label class="small" style="display:inline-flex;gap:6px;align-items:center">Count <select data-stkfreq="1"><option value="daily" ${s.freq !== "weekly" ? "selected" : ""}>every day</option><option value="weekly" ${s.freq === "weekly" ? "selected" : ""}>every week</option></select></label>` : ""}</div>
+      <p class="tiny muted">Deliveries you confirm as received are added to the stock automatically, with the date and price of the last purchase.</p></div>
+      ${can ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px"><div style="flex:1;min-width:220px">${pickBox("stock", 0, "Add an item to the stock list — type e.g. bawang")}</div></div>` : ""}
+      <div class="tw"><table class="t"><thead><tr><th>Item</th><th>Unit</th><th>In stock</th><th>Last purchased</th><th class="r">Value</th><th class="r">Spent ${esc(monthName(m).split(" ")[0])}</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="muted">No items in the stock list yet.${can ? " Add the items you keep in the kitchen above, then count them." : ""}</td></tr>`}</tbody>
+      ${rows ? `<tfoot><tr><td colspan="4" class="r"><b>Stock value (at last price)</b></td><td class="r num"><b>${RM(totVal)}</b></td><td class="r num"><b>${RM(Object.values(spendM).reduce((a, b) => a + b, 0))}</b></td></tr></tfoot>` : ""}</table></div>
+      ${can && ids.length ? `<div class="row"><button class="btn gold" data-act="stockSave" ${S.busy ? "disabled" : ""}>Save stock count</button><span class="small muted">Enter the quantity you have now for every item (0 if none).</span></div>` : ""}
+      ${(s.history || []).length ? `<details><summary class="small">Count history</summary>${s.history.slice().reverse().slice(0, 30).map((h) => `<div class="small">${fmtDT(h.at)} · ${esc(h.byName || "")} · ${h.n} items</div>`).join("")}</details>` : ""}`;
+  }
+  document.addEventListener("input", (e) => { const t = e.target; if (t.dataset && t.dataset.stk) S.f["stk_" + t.dataset.stk] = t.value; });
+  document.addEventListener("change", async (e) => { const t = e.target; if (!t.dataset || !t.dataset.stkfreq) return; try { await S.db.doc("stock/current").update({ freq: t.value }); window.__drLog("Changed stock count frequency", { detail: t.value === "weekly" ? "every week" : "every day" }); toast(t.value === "weekly" ? "Stock is now counted once a week" : "Stock is now counted every day"); } catch (er) { toast(writeErr(er)); } });
+  ACT.stockSave = async () => { const s = stockOf(); const ids = trackedIds(); const items = { ...(s.items || {}) }; const at = nowIso(); const missing = [];
+    for (const id of ids) { const v = S.f["stk_" + id] !== undefined ? S.f["stk_" + id] : (items[id] || {}).qty; if (v === "" || v == null || isNaN(+v)) { missing.push(item(id).name); continue; }
+      items[id] = { ...(items[id] || {}), qty: r2(v), countedAt: at, countedBy: S.uid, addedSinceCount: 0 }; }
+    if (missing.length) return toast(`Enter a count for: ${missing.slice(0, 4).join(", ")}${missing.length > 4 ? "…" : ""}`);
+    const hist = [...(s.history || []), { at, by: S.uid, byName: me().name || "", n: ids.length }].slice(-120);
+    S.busy = true; render();
+    try { await S.db.doc("stock/current").update({ items, lastCountAt: at, lastCountBy: S.uid, lastCountByName: me().name || "", history: hist });
+      await S.db.doc("stock/c" + Date.now().toString(36)).set({ at, by: S.uid, byName: me().name || "", counts: Object.fromEntries(ids.map((id) => [id, items[id].qty])) });
+      S.gro.stock = { ...s, items, lastCountAt: at, lastCountBy: S.uid, lastCountByName: me().name || "", history: hist };
+      ids.forEach((id) => delete S.f["stk_" + id]); S.stockAdd = []; window.__drLog("Counted stock", { detail: `${ids.length} items` }); toast("Stock count saved"); } catch (e) { toast(writeErr(e)); } finally { S.busy = false; render(); } };
+  async function addToStock(o) { if (o.stockAdded || !o.supply) return; const s = stockOf(); const items = { ...(s.items || {}) };
+    o.supply.lines.forEach((l) => { if (!item(l.id)) return; const r = { ...(items[l.id] || {}) }; r.qty = r2((+r.qty || 0) + (+l.qty || 0)); r.addedSinceCount = r2((+r.addedSinceCount || 0) + (+l.qty || 0)); r.lastBuy = { qty: l.qty, price: l.price, unit: l.unit, at: o.deliverOn, po: o.no, vendor: o.vendorName }; items[l.id] = r; });
+    await S.db.doc("stock/current").update({ items }); S.gro.stock = { ...s, items }; await S.db.doc("po/" + o.id).update({ stockAdded: true }); o.stockAdded = true; }
+
+  /* ---- lists ---- */
   function orderCard(o) {
     const sup = o.supply; const tot = sup ? sup.total : o.estTotal;
     return `<button class="item" data-act="poOpen" data-id="${esc(o.id)}" style="text-align:left;width:100%"><div class="av" style="font-size:.8rem">${esc((o.vendorName || "V").slice(0, 2).toUpperCase())}</div>
       <div style="flex:1;min-width:0"><b>${esc(o.no)}</b> · ${esc(o.vendorName || vName(o.vendor))}<div class="small muted">Deliver ${fmtD(o.deliverOn)} · ${(o.lines || []).length} items · by ${esc(o.byName || "")}</div></div>
-      <div style="text-align:right">${stChip(o.status)}${S.isOwner ? payChip(o) : ""}<div class="small num">${RM(tot || 0)}${sup ? "" : " est."}</div></div></button>`;
+      <div style="text-align:right">${stChip(o.status)}${canManage() ? payChip(o) : ""}<div class="small num">${RM(tot || 0)}${sup ? "" : " est."}</div></div></button>`;
   }
   function ordersBlock() {
     const all = Object.values(S.gro.orders).sort((a, b) => (b.deliverOn || "").localeCompare(a.deliverOn || "") || (b.createdAt || "").localeCompare(a.createdAt || ""));
-    const f = S.f.f_poF || "open"; const vf = S.f.f_poV || "";
-    const list = all.filter((o) => (f === "all" || (f === "open" ? !["received", "cancelled"].includes(o.status) : o.status === f)) && (!vf || o.vendor === vf));
     const cnt = (s) => all.filter((o) => o.status === s).length;
-    return `<div class="row" style="gap:6px;flex-wrap:wrap">${[["open", "Open"], ["sent", `Waiting (${cnt("sent")})`], ["delivered", `To check (${cnt("delivered")})`], ["issue", `Problems (${cnt("issue")})`], ["received", "Received"], ["all", "All"]].map(([k, l]) => `<button class="btn sm ${f === k ? "gold" : "ghost"}" data-act="poFilter" data-k="${k}">${l}</button>`).join("")}</div>
-      ${S.isOwner ? `<div class="form" style="margin-top:6px">${sel("f_poV", "Vendor", [["", "All vendors"], ...Object.values(S.gro.vendors).map((v) => [v.uid, v.bizName || v.name])], "", { attrs: "data-rerender" })}</div>` : ""}
+    const f = S.f.f_poF || (canManage() && cnt("review") ? "review" : "open"); const vf = S.f.f_poV || "";
+    const list = all.filter((o) => (f === "all" || (f === "open" ? !["received", "cancelled"].includes(o.status) : o.status === f)) && (!vf || o.vendor === vf));
+    return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${[["open", "Open"], ["review", `To approve (${cnt("review")})`], ["sent", `At vendor (${cnt("sent") + cnt("accepted")})`], ["delivered", `To check (${cnt("delivered")})`], ["issue", `Problems (${cnt("issue")})`], ["received", "Received"], ["all", "All"]].map(([k, l]) => `<button class="btn sm ${f === k ? "gold" : "ghost"}" data-act="poFilter" data-k="${k}">${l}</button>`).join("")}</div>
+      ${Object.keys(S.gro.vendors).length > 1 ? `<div class="form" style="margin-top:6px">${sel("f_poV", "Vendor", [["", "All vendors"], ...Object.values(S.gro.vendors).map((v) => [v.uid, v.bizName || v.name])], "", { attrs: "data-rerender" })}</div>` : ""}
       <div class="list" style="margin-top:8px">${list.map(orderCard).join("") || `<div class="empty">No orders here.</div>`}</div>`;
   }
   ACT.poFilter = (el) => { S.f.f_poF = el.dataset.k; render(); };
   function groHeader() {
-    const t = tomorrow(); const all = Object.values(S.gro.orders); const tm = all.filter((o) => o.deliverOn === t && o.status !== "cancelled");
-    return `<div class="card"><div class="row between"><div><h2>Groceries</h2><p class="small muted">Order from vendors for the next day. The vendor is notified, delivers, and records what was actually supplied with a receipt.</p></div><button class="btn gold" data-act="poNew">+ New order</button></div>
-      <div class="grid3"><div class="stat"><span class="v num">${tm.length}</span><span class="l">For tomorrow (${fmtD(t)})</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "delivered").length}</span><span class="l">Delivered — please check</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "issue").length}</span><span class="l">Problems</span></div></div></div>`;
+    const t = tomorrow(); const all = Object.values(S.gro.orders); const tm = all.filter((o) => o.deliverOn === t && !["cancelled", "rejected"].includes(o.status));
+    const mine = all.filter((o) => o.by === S.uid).sort((a, b) => (b.updatedAt || b.createdAt || "").localeCompare(a.updatedAt || a.createdAt || ""))[0]; const st = stockState();
+    const lastH = mine && (mine.history || []).slice(-1)[0];
+    return `<div class="card"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><h2>Groceries</h2><p class="small muted">Count the stock, order for the next day, the owner approves, the vendor is notified and delivers, and records what was actually supplied with a receipt.</p></div>${canOrder() ? `<button class="btn gold" data-act="poNew">+ New order</button>` : `<span class="chip">${esc(LEVEL_NAME[groLevel()])}</span>`}</div>
+      ${mine ? `<button class="item" data-act="poOpen" data-id="${esc(mine.id)}" style="text-align:left;width:100%;background:var(--sunk)"><div style="flex:1"><span class="tiny muted">YOUR LAST ORDER</span><div><b>${esc(mine.no)}</b> · ${esc(mine.vendorName)} · deliver ${fmtD(mine.deliverOn)}</div><div class="small muted">${lastH ? `${esc(lastH.action)} · ${fmtDT(lastH.at)}${lastH.who ? " · " + esc(lastH.who) : ""}${lastH.note ? ` — “${esc(lastH.note)}”` : ""}` : ""}</div></div>${stChip(mine.status)}</button>` : ""}
+      <div class="grid3"><div class="stat"><span class="v num">${tm.length}</span><span class="l">For tomorrow (${fmtD(t)})</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "review").length}</span><span class="l">Waiting for approval</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "delivered" || o.status === "issue").length}</span><span class="l">Delivered — check / problems</span></div></div>
+      ${canOrder() && !st.ok ? `<div class="banner bad"><div><b class="t">Count the stock before ordering</b><span class="small">${esc(st.msg)}. Open the Stock tab, enter what you have, and save.</span></div><button class="btn sm gold" data-act="subTab" data-key="groTab" data-k="stock">Count stock</button></div>` : ""}</div>`;
   }
-  function groStaffView() { startGro(); if (!S.gro.ready) return `<div class="loader">Loading groceries…</div>`; return groHeader() + `<div class="card">${ordersBlock()}</div>`; }
   const subTabs = (key, cur, list) => `<div class="row" style="gap:6px;flex-wrap:wrap">${list.map(([k, l, c]) => `<button class="btn sm ${cur === k ? "gold" : "ghost"}" data-act="subTab" data-key="${key}" data-k="${k}">${l}${c ? ` (${c})` : ""}</button>`).join("")}</div>`;
-  ACT.subTab = (el) => { S[el.dataset.key] = el.dataset.k; S.f = {}; render(); };
-  ADMIN.groceries = () => {
+  ACT.subTab = (el) => { S[el.dataset.key] = el.dataset.k; S.f = {}; S.stockAdd = []; render(); };
+  function groBody() {
     startGro(); if (!S.gro.ready) return `<div class="loader">Loading groceries…</div>`;
-    const t = S.groTab || "orders";
-    const body = t === "spend" ? spendView() : t === "items" ? itemsView() : ordersBlock();
-    return groHeader() + `<div class="card">${subTabs("groTab", t, [["orders", "Orders"], ["spend", "Spending"], ["items", "Items & prices"]])}${body}</div>`;
-  };
-
-  /* ---- new order ---- */
-  ACT.poNew = () => { S.f = { po: { vendor: "", date: tomorrow(), lines: [{ item: "", qty: "" }], note: "" } }; openModal(poForm); };
-  function itemOptions(selId) {
-    const groups = {}; S.gro.items.forEach((i) => (groups[i.cat || "O"] = groups[i.cat || "O"] || []).push(i));
-    return `<option value="">Choose item…</option>` + Object.entries(groups).map(([c, arr]) => `<optgroup label="${esc(CATN[c] || c)}">${arr.sort((a, b) => a.name.localeCompare(b.name)).map((i) => `<option value="${esc(i.id)}" ${i.id === selId ? "selected" : ""}>${esc(i.name)} (${esc(i.unit)})</option>`).join("")}</optgroup>`).join("") + `<option value="__new">➕ Other — type a new item</option>`;
+    const t = S.groTab || "orders"; const st = stockState();
+    const tabs = [["orders", "Orders"], ["stock", st.ok ? "Stock" : "Stock ⚠"], ["spend", "Spending"], ["items", "Items & prices"]]; if (me().role === "super") tabs.push(["access", "Access"]);
+    const body = t === "stock" ? stockView() : t === "spend" ? spendView() : t === "items" ? itemsView() : t === "access" ? accessView() : ordersBlock();
+    return groHeader() + `<div class="card">${subTabs("groTab", t, tabs)}${body}</div>`;
   }
+  function groStaffView() { return groBody(); }
+  ADMIN.groceries = () => (canView() ? groBody() : `<div class="card"><h2>Groceries</h2><p class="small muted">You don't have access to groceries. Ask the Super Admin to share it with you.</p></div>`);
+
+  /* ---- new / edit order ---- */
+  ACT.poNew = () => { if (!canOrder()) return; const st = stockState(); if (!st.ok) { S.groTab = "stock"; render(); return toast("Count the stock first — " + st.msg + "."); }
+    S.f = { po: { vendor: "", date: tomorrow(), lines: [{ item: "", qty: "" }], note: "" } }; openModal(poForm); };
+  ACT.poEdit = (el) => { const o = S.gro.orders[el.dataset.id]; S.f = { po: { editId: o.id, vendor: o.vendor, date: o.deliverOn, note: o.note || "", lines: o.lines.map((l) => ({ item: l.id, qty: l.qty })) } }; openModal(poForm); };
   function poForm() {
-    const p = S.f.po; const vs = activeVendors();
+    const p = S.f.po; const vs = activeVendors(); const mgr = canManage();
     const lines = p.lines.map((l, i) => {
-      if (l.item === "__new") return `<tr><td colspan="3"><div class="row" style="gap:6px;flex-wrap:wrap"><input data-po="nname" data-i="${i}" value="${esc(l.nname || "")}" placeholder="New item name" style="flex:2;min-width:140px"><select data-po="nunit" data-i="${i}" style="flex:1;min-width:70px">${UNITS.map((u) => `<option ${u === (l.nunit || "kg") ? "selected" : ""}>${u}</option>`).join("")}</select><select data-po="ncat" data-i="${i}" style="flex:1;min-width:110px">${Object.entries(CATN).filter(([k]) => !"FD".includes(k)).map(([k, n]) => `<option value="${k}" ${k === (l.ncat || "O") ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div><div class="tiny muted">Added to the item list when you send. <a href="#" data-act="poBackToList" data-i="${i}">Back to the list</a></div></td>
-        <td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Qty"></td><td class="r small muted">vendor sets price</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`;
-      const it = item(l.item); const pr = p.vendor && l.item ? priceFor(p.vendor, l.item) : { price: (it && it.per) || 0, src: "target" }; const amt = (+l.qty || 0) * pr.price;
-      return `<tr><td colspan="2"><select data-po="item" data-i="${i}" style="width:100%">${itemOptions(l.item)}</select>${it ? lastLine(it.id, p.vendor) : ""}</td><td class="small">${it ? esc(it.unit) : ""}</td>
+      if (l.item === "__new") { const sim = similarItems(l.nname || "");
+        return `<tr><td colspan="3"><div class="row" style="gap:6px;flex-wrap:wrap"><input data-po="nname" data-i="${i}" value="${esc(l.nname || "")}" placeholder="New item name" style="flex:2;min-width:140px"><select data-po="nunit" data-i="${i}" style="flex:1;min-width:70px">${UNITS.map((u) => `<option ${u === (l.nunit || "kg") ? "selected" : ""}>${u}</option>`).join("")}</select><select data-po="ncat" data-i="${i}" style="flex:1;min-width:110px">${CAT_LIST().map(([k, n]) => `<option value="${k}" ${k === (l.ncat || "O") ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
+          ${sim.length ? `<div class="small" style="margin-top:4px">Similar items already in the list — use one of these if it's the same thing: ${sim.map((x) => `<button type="button" class="btn sm ghost" data-act="pickItem" data-ctx="po" data-i="${i}" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join(" ")}</div><label class="small" style="display:inline-flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" data-po="sure" data-i="${i}" ${l.sure ? "checked" : ""}> It's a different item — add it as new</label>` : `<div class="tiny muted">New item — added to the list when the order is sent.</div>`}
+          <div><a href="#" class="tiny" data-act="poBackToList" data-i="${i}">Search the list instead</a></div></td>
+          <td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Qty"></td><td class="r small muted">vendor sets price</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }
+      if (!l.item) return `<tr><td colspan="5">${pickBox("po", i)}</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`;
+      const it = item(l.item); const pr = p.vendor ? priceFor(p.vendor, l.item) : { price: (it && it.per) || 0, src: "target" }; const amt = (+l.qty || 0) * pr.price;
+      return `<tr><td colspan="2"><b>${esc(it ? it.name : l.item)}</b> <a href="#" class="tiny" data-act="poBackToList" data-i="${i}">change</a>${it ? lastLine(it.id, p.vendor) : ""}</td><td class="small">${it ? esc(it.unit) : ""}</td>
         <td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Qty"></td>
         <td class="r num small">${pr.price ? RM(pr.price) : "—"}${pr.src === "target" && pr.price ? '<div class="tiny muted">target</div>' : ""}${amt ? `<div class="tiny">${RM(amt)}</div>` : ""}</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }).join("");
     const est = p.lines.reduce((n, l) => n + (l.item && l.item !== "__new" ? (+l.qty || 0) * (p.vendor ? priceFor(p.vendor, l.item).price : (item(l.item) || {}).per || 0) : 0), 0);
     const v = S.gro.vendors[p.vendor];
-    return `<div class="row between"><h2>New grocery order</h2><button class="btn ghost" data-act="close" aria-label="Close">✕</button></div>
+    return `<div class="row between"><h2>${p.editId ? "Change order" : "New grocery order"}</h2><button class="btn ghost" data-act="close" aria-label="Close">✕</button></div>
     ${vs.length ? "" : `<div class="banner bad"><div><b class="t">No vendors yet</b><span class="small">Vendors register on the website as "Vendor / Supplier" and the owner approves them in the Vendors tab.</span></div></div>`}
-    <div class="form"><label class="fld"><span>Vendor <b class="req">*</b></span><select data-po="vendor"><option value="">Choose vendor…</option>${vs.map((x) => `<option value="${esc(x.uid)}" ${x.uid === p.vendor ? "selected" : ""}>${esc(x.bizName || x.name)}${(x.cats || []).length ? " — " + esc(x.cats.map((c) => CATN[c] || c).join(", ")) : x.supplies ? " — " + esc(x.supplies) : ""}</option>`).join("")}</select>${v ? `<span class="tiny muted">Payment terms: ${esc(VD().termName(v.terms))}</span>` : ""}</label>
+    <div class="form"><label class="fld"><span>Vendor <b class="req">*</b></span><select data-po="vendor"><option value="">Choose vendor…</option>${vs.map((x) => `<option value="${esc(x.uid)}" ${x.uid === p.vendor ? "selected" : ""}>${esc(x.bizName || x.name)}${x.supplies ? " — " + esc(x.supplies) : ""}</option>`).join("")}</select>${v ? `<span class="tiny muted">Payment terms: ${esc(VD().termName(v.terms))}</span>` : ""}</label>
     <label class="fld"><span>Deliver on <b class="req">*</b></span><input type="date" data-po="date" value="${esc(p.date)}" min="${todayStr()}"></label></div>
     <div class="tw"><table class="t"><thead><tr><th colspan="2">Item</th><th>Unit</th><th>Qty</th><th class="r">Price / unit</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
     <div><button class="btn sm" data-act="poAddLine">+ Add item</button></div>
-    <label class="fld full"><span>Note for the vendor (optional)</span><input data-po="note" value="${esc(p.note)}" placeholder="e.g. deliver before 9am, call when outside"></label>
-    <div class="row between"><b>Estimated total ${RM(est)}</b><span class="tiny muted">Prices come from the vendor's price list; "target" means the vendor hasn't set one.</span></div>
-    <div class="row"><button class="btn gold" data-act="poSend" ${S.busy ? "disabled" : ""}>Send order to vendor</button><button class="btn ghost" data-act="close">Cancel</button></div>`;
+    <label class="fld full"><span>Note (optional)</span><input data-po="note" value="${esc(p.note)}" placeholder="e.g. deliver before 9am, call when outside"></label>
+    <div class="row between"><b>Estimated total ${RM(est)}</b><span class="tiny muted">${mgr ? "As owner, your order goes straight to the vendor." : "The owner approves it first, then it's sent to the vendor."}</span></div>
+    <div class="row"><button class="btn gold" data-act="poSend" ${S.busy ? "disabled" : ""}>${mgr ? "Send order to vendor" : p.editId ? "Send again for approval" : "Submit for approval"}</button><button class="btn ghost" data-act="close">Cancel</button></div>`;
   }
   document.addEventListener("change", (e) => { const t = e.target; if (!t.dataset || !t.dataset.po || !S.f.po) return; const p = S.f.po;
     if (t.dataset.po === "vendor") p.vendor = t.value; else if (t.dataset.po === "date") p.date = t.value; else if (t.dataset.po === "note") p.note = t.value;
-    else { const l = p.lines[+t.dataset.i]; if (l) l[t.dataset.po] = t.value; }
-    if (modalRender && !["nname", "qty", "note"].includes(t.dataset.po)) drawModal(); });
+    else { const l = p.lines[+t.dataset.i]; if (l) l[t.dataset.po] = t.type === "checkbox" ? t.checked : t.value; }
+    if (modalRender && !["qty", "note", "sure"].includes(t.dataset.po)) drawModal(); });
   document.addEventListener("input", (e) => { const t = e.target; if (!t.dataset || !S.f.po) return; if (t.dataset.po === "note") S.f.po.note = t.value; if (["qty", "nname"].includes(t.dataset.po)) { const l = S.f.po.lines[+t.dataset.i]; if (l) l[t.dataset.po] = t.value; } });
-  ACT.poAddLine = () => { S.f.po.lines.push({ item: "", qty: "" }); drawModal(); };
+  ACT.poAddLine = () => { S.f.po.lines.push({ item: "", qty: "" }); drawModal(); setTimeout(() => { const ins = document.querySelectorAll('[data-pick="po"]'); if (ins.length) ins[ins.length - 1].focus(); }, 0); };
   ACT.poDelLine = (el) => { S.f.po.lines.splice(+el.dataset.i, 1); if (!S.f.po.lines.length) S.f.po.lines.push({ item: "", qty: "" }); drawModal(); };
-  ACT.poBackToList = (el) => { const l = S.f.po.lines[+el.dataset.i]; if (l) l.item = ""; drawModal(); };
+  ACT.poBackToList = (el) => { const l = S.f.po.lines[+el.dataset.i]; if (l) { l.item = ""; delete l.nname; } drawModal(); };
   async function addItems(newOnes) { if (!newOnes.length) return; const cur = await S.db.doc("cat/items").get(); const d = cur.exists ? cur.data() : {}; const rows = (d.items || []).concat(newOnes.map((it) => [it.id, it.name, it.unit, 1, it.packPrice == null ? null : it.packPrice, "", it.cat]));
     await S.db.doc("cat/items").update({ items: rows }); newOnes.forEach((it) => S.gro.items.push({ ...it, per: it.packPrice || null, last: null })); }
   ACT.poSend = async () => { const p = S.f.po; if (!p.vendor) return toast("Choose the vendor."); if (!p.date) return toast("Choose the delivery date.");
+    if (!p.editId && !stockState().ok) return toast("Count the stock first.");
     const fresh = []; const lines = [];
-    for (const l of p.lines) { if (!(+l.qty > 0)) continue;
-      if (l.item === "__new") { const name = String(l.nname || "").trim(); if (!name) return toast("Type the name of the new item, or remove that row.");
-        const dup = S.gro.items.find((i) => i.name.toLowerCase() === name.toLowerCase()); const it = dup || { id: "c" + Date.now().toString(36) + fresh.length, name: name.replace(/\b\w/g, (c) => c.toUpperCase()), unit: l.nunit || "kg", cat: l.ncat || "O", packQty: 1, packPrice: null }; if (!dup) fresh.push(it);
-        lines.push({ id: it.id, name: it.name, unit: it.unit, qty: r2(l.qty), price: dup ? r2(priceFor(p.vendor, dup.id).price) : 0 }); continue; }
-      if (!l.item) continue; const it = item(l.item); lines.push({ id: l.item, name: it.name, unit: it.unit, qty: r2(l.qty), price: r2(priceFor(p.vendor, l.item).price) }); }
+    for (const l of p.lines) { if (!l.item) continue; if (!(+l.qty > 0)) return toast("Enter a quantity for every item, or remove the row.");
+      if (l.item === "__new") { const name = String(l.nname || "").trim().replace(/\s+/g, " "); if (!name) return toast("Type the name of the new item, or remove that row.");
+        const same = S.gro.items.find((i) => squash(i.name) === squash(name)); if (same) { lines.push({ id: same.id, name: same.name, unit: same.unit, qty: r2(l.qty), price: r2(priceFor(p.vendor, same.id).price) }); continue; }
+        if (similarItems(name).length && !l.sure) return toast(`“${name}” looks like an item already in the list. Pick it, or tick “It's a different item”.`);
+        const it = { id: "c" + Date.now().toString(36) + fresh.length, name: name.replace(/\b\w/g, (c) => c.toUpperCase()), unit: l.nunit || "kg", cat: l.ncat || "O", packQty: 1, packPrice: null }; fresh.push(it);
+        lines.push({ id: it.id, name: it.name, unit: it.unit, qty: r2(l.qty), price: 0 }); continue; }
+      const it = item(l.item); lines.push({ id: l.item, name: it.name, unit: it.unit, qty: r2(l.qty), price: r2(priceFor(p.vendor, l.item).price) }); }
     if (!lines.length) return toast("Add at least one item with a quantity.");
-    const v = S.gro.vendors[p.vendor] || {};
-    const id = `${p.date.replace(/-/g, "")}-${rid(4)}`; const d = { no: "PO-" + id.slice(2), vendor: p.vendor, vendorName: vName(p.vendor), by: S.uid, byName: (me().name || (S.me && S.me.name) || ""), deliverOn: p.date, createdAt: nowIso(), status: "sent", terms: v.terms || "COD", lines, estTotal: poTotal(lines), note: (p.note || "").trim(), history: [{ at: nowIso(), who: me().name || "", action: "Order sent to vendor" }] };
+    if (new Set(lines.map((l) => l.id)).size !== lines.length) return toast("The same item is in the order twice — put it on one row.");
+    const v = S.gro.vendors[p.vendor] || {}; const mgr = canManage(); const who = me().name || (S.me && S.me.name) || "";
+    const id = p.editId || `${p.date.replace(/-/g, "")}-${rid(4)}`; const old = p.editId ? S.gro.orders[p.editId] : null;
+    const action = mgr ? (old ? "Order changed and sent to vendor" : "Order sent to vendor") : old ? "Order changed and sent again for approval" : "Order submitted for approval";
+    const d = { ...(old || {}), no: old ? old.no : "PO-" + id.slice(2), vendor: p.vendor, vendorName: vName(p.vendor), by: old ? old.by : S.uid, byName: old ? old.byName : who, deliverOn: p.date, createdAt: old ? old.createdAt : nowIso(), updatedAt: nowIso(),
+      status: mgr ? "sent" : "review", terms: v.terms || "COD", lines, estTotal: poTotal(lines), note: (p.note || "").trim(), history: [...((old && old.history) || []), { at: nowIso(), who, action }] };
+    delete d.id; if (mgr) d.approval = { by: S.uid, byName: who, at: nowIso(), auto: true };
     S.busy = true; drawModal();
-    try { await addItems(fresh); await S.db.doc("po/" + id).set(d); S.gro.orders[id] = { id, ...d }; window.__drLog("Sent grocery order", { detail: `${d.no} · ${d.vendorName} · deliver ${fmtD(d.deliverOn)} · ${RM(d.estTotal)}`, ref: ["po/" + id] }); notify(id, "new"); toast(`${d.no} sent to ${d.vendorName}`); S.f = {}; S.openPO = id; openModal(poView); }
+    try { await addItems(fresh); await S.db.doc("po/" + id).set(d); S.gro.orders[id] = { id, ...d };
+      window.__drLog(action, { detail: `${d.no} · ${d.vendorName} · deliver ${fmtD(d.deliverOn)} · ${RM(d.estTotal)}`, ref: ["po/" + id] });
+      if (mgr) { notify(id, "new"); toast(`${d.no} sent to ${d.vendorName}`); } else { notify(id, "review"); toast(`${d.no} submitted. The owner has been asked to approve it.`); }
+      S.f = {}; S.openPO = id; openModal(poView); }
     catch (e) { toast(writeErr(e)); } finally { S.busy = false; render(); } };
 
   /* ---- order detail ---- */
   ACT.poOpen = (el) => { S.openPO = el.dataset.id; S.f = {}; openModal(poView); };
   function poView() {
-    const o = S.gro.orders[S.openPO]; if (!o) return `<p>Order not found.</p>`; const sup = o.supply;
+    const o = S.gro.orders[S.openPO]; if (!o) return `<p>Order not found.</p>`; const sup = o.supply; const st = o.status; const mgr = canManage(); const can = canOrder();
+    const editing = mgr && st === "review";
     const byId = {}; (sup ? sup.lines : []).forEach((l) => (byId[l.id || l.name] = l));
-    const rows = o.lines.map((l) => { const s = byId[l.id]; const dq = s ? s.qty : null, dp = s ? s.price : null; const diff = s ? r2(dq) !== r2(l.qty) || r2(dp) !== r2(l.price) : !!sup;
-      return `<tr${diff ? ' style="background:var(--bad-soft,#fde8e6)"' : ""}><td>${esc(l.name)}</td><td class="r num">${l.qty} ${esc(l.unit)}</td><td class="r num">${l.price ? RM(l.price) : "—"}</td>${sup ? `<td class="r num"><b>${dq == null ? 0 : dq}</b></td><td class="r num">${dp == null ? "—" : RM(dp)}</td><td class="r num">${s ? RM(dq * dp) : RM(0)}</td>` : `<td class="r num">${RM(l.qty * l.price)}</td>`}</tr>`; }).join("");
+    const rows = o.lines.map((l, i) => { const s = byId[l.id]; const dq = s ? s.qty : null, dp = s ? s.price : null; const diff = s ? r2(dq) !== r2(l.qty) || r2(dp) !== r2(l.price) : !!sup;
+      const q = editing ? `<input type="number" min="0" step="0.01" data-apq="${i}" value="${esc(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty)}" style="width:80px"> ${esc(l.unit)}` : `${l.qty} ${esc(l.unit)}`;
+      return `<tr${diff ? ' style="background:var(--bad-soft,#fde8e6)"' : ""}><td>${esc(l.name)}${editing ? lastLine(l.id, o.vendor) : ""}</td><td class="r num">${q}</td><td class="r num">${l.price ? RM(l.price) : "—"}</td>${sup ? `<td class="r num"><b>${dq == null ? 0 : dq}</b></td><td class="r num">${dp == null ? "—" : RM(dp)}</td><td class="r num">${s ? RM(dq * dp) : RM(0)}</td>` : `<td class="r num">${RM(l.qty * l.price)}</td>`}</tr>`; }).join("");
     const extra = sup ? sup.lines.filter((l) => !o.lines.some((x) => x.id === l.id)).map((l) => `<tr style="background:var(--bad-soft,#fde8e6)"><td>${esc(l.name)} <span class="chip">added by vendor</span></td><td class="r">—</td><td class="r">—</td><td class="r num"><b>${l.qty}</b> ${esc(l.unit || "")}</td><td class="r num">${RM(l.price)}</td><td class="r num">${RM(l.qty * l.price)}</td></tr>`).join("") : "";
-    const can = canOrder(); const st = o.status; const pay = o.payment;
+    const pay = o.payment; const ap = o.approval;
     return `<div class="row between"><div><h2>${esc(o.no)}</h2><p class="small muted">${esc(o.vendorName)} · deliver ${fmtD(o.deliverOn)} · ordered by ${esc(o.byName || "")} on ${fmtDT(o.createdAt)} · terms ${esc(VD().termName(termsOf(o)))}</p></div><div class="row">${stChip(st)}<button class="btn ghost" data-act="close" aria-label="Close">✕</button></div></div>
+    ${st === "review" && !mgr ? `<div class="banner info"><div><b class="t">Waiting for the owner to approve</b><span class="small">It is sent to ${esc(o.vendorName)} only after approval. You'll get an email.</span></div></div>` : ""}
+    ${st === "rejected" ? `<div class="banner bad"><div><b class="t">Returned by ${esc((ap && ap.byName) || "the owner")}</b><span class="small">${esc((ap && ap.note) || "")}</span></div></div>` : ""}
+    ${ap && !ap.auto && st !== "rejected" ? `<p class="small">Approved by <b>${esc(ap.byName || "")}</b> · ${fmtDT(ap.at)}${ap.note ? ` · “${esc(ap.note)}”` : ""}</p>` : ""}
     ${sup && sup.changed ? `<div class="banner bad"><div><b class="t">Vendor changed the items, quantities or prices</b><span class="small">Rows in red differ from what was ordered. Check the receipt before confirming.</span></div></div>` : ""}
     <div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Ordered</th><th class="r">Price</th>${sup ? '<th class="r">Delivered</th><th class="r">Vendor price</th><th class="r">Amount</th>' : '<th class="r">Amount</th>'}</tr></thead><tbody>${rows}${extra}</tbody>
     <tfoot><tr><td colspan="${sup ? 5 : 3}" class="r"><b>${sup ? "Delivered total" : "Estimated total"}</b></td><td class="r num"><b>${RM(sup ? sup.total : o.estTotal)}</b></td></tr>${sup ? `<tr><td colspan="5" class="r small muted">Ordered (estimate)</td><td class="r num small muted">${RM(o.estTotal)}</td></tr>` : ""}</tfoot></table></div>
-    ${o.note ? `<p class="small"><b>Note to vendor:</b> ${esc(o.note)}</p>` : ""}
+    ${o.note ? `<p class="small"><b>Note:</b> ${esc(o.note)}</p>` : ""}
+    ${editing ? `<div class="card" style="gap:8px"><h3>Approve this order</h3><p class="small muted">You can change quantities above (0 removes the item). Approving sends it to ${esc(o.vendorName)} by email.</p>${inp("f_apNote", "Note (optional for approve, required to return)", "", { ph: "e.g. reduce ayam, we still have stock" })}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poApprove">Approve & send to vendor</button><button class="btn danger" data-act="poReject">Return to ${esc((o.byName || "orderer").split(" ")[0])}</button></div></div>` : ""}
+    ${can && !mgr && o.by === S.uid && ["review", "rejected"].includes(st) ? `<div class="row" style="gap:8px"><button class="btn ${st === "rejected" ? "gold" : ""}" data-act="poEdit" data-id="${esc(o.id)}">Change order</button></div>` : ""}
     ${sup ? `<div class="card" style="background:var(--sunk);gap:6px"><h3>Vendor's delivery record</h3><p class="small">Recorded ${fmtDT(sup.at)}${sup.note ? ` · “${esc(sup.note)}”` : ""}</p>${sup.receipt ? `<button class="btn sm" data-act="viewFile" data-id="${esc(sup.receipt.id)}" data-name="${esc(sup.receipt.name || "Receipt")}" data-type="${esc(sup.receipt.type || "")}">View vendor's receipt</button>` : `<span class="small muted">No receipt uploaded.</span>`}</div>` : ""}
-    ${o.receive ? `<p class="small"><b>${o.receive.ok ? "Received" : "Problem reported"}</b> by ${esc(o.receive.byName || "")} · ${fmtDT(o.receive.at)}${o.receive.note ? ` · “${esc(o.receive.note)}”` : ""}</p>` : ""}
-    ${payable(o) && S.isOwner ? `<div class="card" style="gap:6px"><div class="row between"><h3>Payment</h3>${payChip(o)}</div>${pay && pay.status === "paid" ? `<p class="small">${RM(pay.amount)} paid ${fmtD(pay.date)} by ${esc(pay.method || "")}${pay.ref ? ` · ref ${esc(pay.ref)}` : ""} · recorded by ${esc(pay.byName || "")}</p><div class="row" style="gap:8px"><button class="btn sm" data-act="viewFile" data-id="${esc(pay.receipt.id)}" data-name="Payment receipt ${esc(o.no)}" data-type="${esc(pay.receipt.type || "")}">View payment receipt</button></div>` : `<button class="btn gold sm" data-act="payOpen" data-id="${esc(o.id)}">Record payment</button>`}</div>` : ""}
-    ${can && st === "delivered" ? `<div class="card" style="gap:8px"><h3>Check the delivery</h3>${inp("f_rcvNote", "Note (optional, required for a problem)", "", { ph: "e.g. 2kg cili padi short, ayam not fresh" })}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poReceive" data-ok="1">Confirm received</button><button class="btn danger" data-act="poReceive" data-ok="0">Report a problem</button></div></div>` : ""}
+    ${o.receive ? `<p class="small"><b>${o.receive.ok ? "Received" : "Problem reported"}</b> by ${esc(o.receive.byName || "")} · ${fmtDT(o.receive.at)}${o.receive.note ? ` · “${esc(o.receive.note)}”` : ""}${o.stockAdded ? " · added to stock" : ""}</p>` : ""}
+    ${payable(o) && mgr ? `<div class="card" style="gap:6px"><div class="row between"><h3>Payment</h3>${payChip(o)}</div>${pay && pay.status === "paid" ? `<p class="small">${RM(pay.amount)} paid ${fmtD(pay.date)} by ${esc(pay.method || "")}${pay.ref ? ` · ref ${esc(pay.ref)}` : ""} · recorded by ${esc(pay.byName || "")}</p><div class="row" style="gap:8px"><button class="btn sm" data-act="viewFile" data-id="${esc(pay.receipt.id)}" data-name="Payment receipt ${esc(o.no)}" data-type="${esc(pay.receipt.type || "")}">View payment receipt</button></div>` : `<button class="btn gold sm" data-act="payOpen" data-id="${esc(o.id)}">Record payment</button>`}</div>` : ""}
+    ${can && st === "delivered" ? `<div class="card" style="gap:8px"><h3>Check the delivery</h3>${inp("f_rcvNote", "Note (optional, required for a problem)", "", { ph: "e.g. 2kg cili padi short, ayam not fresh" })}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poReceive" data-ok="1">Confirm received (adds to stock)</button><button class="btn danger" data-act="poReceive" data-ok="0">Report a problem</button></div></div>` : ""}
     ${can && st === "issue" ? `<div class="row"><button class="btn gold" data-act="poReceive" data-ok="1">Problem sorted — mark received</button></div>` : ""}
-    ${can && ["sent", "accepted"].includes(st) ? `<div class="card" style="gap:8px"><h3>Cancel this order</h3>${inp("f_cxNote", "Reason", "", { ph: "e.g. ordered by mistake" })}<div><button class="btn danger sm" data-act="poCancel">Cancel order</button> <button class="btn sm ghost" data-act="poResend">Email vendor again</button></div></div>` : ""}
-    <details><summary class="small">History</summary>${(o.history || []).slice().reverse().map((h) => `<div class="small">${fmtDT(h.at)} · <b>${esc(h.action)}</b>${h.who ? ` · ${esc(h.who)}` : ""}${h.note ? ` — “${esc(h.note)}”` : ""}</div>`).join("")}</details>`;
+    ${can && ["review", "rejected", "sent", "accepted"].includes(st) && (mgr || o.by === S.uid) ? `<div class="card" style="gap:8px"><h3>Cancel this order</h3>${inp("f_cxNote", "Reason", "", { ph: "e.g. ordered by mistake" })}<div><button class="btn danger sm" data-act="poCancel">Cancel order</button>${mgr && ["sent", "accepted"].includes(st) ? ` <button class="btn sm ghost" data-act="poResend">Email vendor again</button>` : ""}</div></div>` : ""}
+    <details ${st === "review" || st === "rejected" ? "open" : ""}><summary class="small">History</summary>${(o.history || []).slice().reverse().map((h) => `<div class="small">${fmtDT(h.at)} · <b>${esc(h.action)}</b>${h.who ? ` · ${esc(h.who)}` : ""}${h.note ? ` — “${esc(h.note)}”` : ""}</div>`).join("")}</details>`;
   }
+  document.addEventListener("input", (e) => { const t = e.target; if (t.dataset && t.dataset.apq !== undefined) S.f["apq_" + t.dataset.apq] = t.value; });
   async function poUpdate(id, patch, logAction, event) {
     const o = S.gro.orders[id]; const hist = [...(o.history || []), { at: nowIso(), who: me().name || "", action: logAction, note: patch._note || "" }]; delete patch._note;
-    await S.db.doc("po/" + id).update({ ...patch, history: hist }); Object.assign(o, patch, { history: hist }); window.__drLog(logAction, { detail: `${o.no} · ${o.vendorName}`, ref: ["po/" + id] }); if (event) notify(id, event);
+    await S.db.doc("po/" + id).update({ ...patch, history: hist, updatedAt: nowIso() }); Object.assign(o, patch, { history: hist }); window.__drLog(logAction, { detail: `${o.no} · ${o.vendorName}`, ref: ["po/" + id] }); if (event) notify(id, event);
   }
+  ACT.poApprove = async () => { const o = S.gro.orders[S.openPO]; const note = String(S.f.f_apNote || "").trim();
+    const lines = o.lines.map((l, i) => ({ ...l, qty: r2(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty) })).filter((l) => l.qty > 0); if (!lines.length) return toast("All quantities are 0 — return or cancel the order instead.");
+    const changed = lines.length !== o.lines.length || lines.some((l, i) => l.qty !== o.lines.find((x) => x.id === l.id).qty);
+    try { await poUpdate(o.id, { status: "sent", lines, estTotal: poTotal(lines), approval: { by: S.uid, byName: me().name || "", at: nowIso(), note, changed }, _note: (changed ? "Quantities changed. " : "") + note }, "Approved order and sent to vendor"); notify(o.id, "new"); notify(o.id, "approved"); toast(`Approved — ${o.no} sent to ${o.vendorName}`); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
+  ACT.poReject = async () => { const o = S.gro.orders[S.openPO]; const note = String(S.f.f_apNote || "").trim(); if (!note) return toast("Write why you're returning it.");
+    try { await poUpdate(o.id, { status: "rejected", approval: { by: S.uid, byName: me().name || "", at: nowIso(), note }, _note: note }, "Returned order to orderer", "rejected"); toast("Returned. They've been emailed."); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
   ACT.poReceive = async (el) => { const ok = el.dataset.ok === "1"; const note = String(S.f.f_rcvNote || "").trim(); if (!ok && !note) return toast("Write what the problem is."); const id = S.openPO;
-    try { await poUpdate(id, { status: ok ? "received" : "issue", receive: { at: nowIso(), by: S.uid, byName: me().name || "", ok, note }, _note: note }, ok ? "Confirmed delivery received" : "Reported a delivery problem", ok ? "received" : "issue"); toast(ok ? "Marked as received" : "Problem reported to the vendor"); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
-  ACT.poCancel = async () => { const note = String(S.f.f_cxNote || "").trim(); if (!note) return toast("Write the reason for cancelling.");
-    try { await poUpdate(S.openPO, { status: "cancelled", cancelled: { at: nowIso(), by: S.uid, note }, _note: note }, "Cancelled grocery order", "cancelled"); toast("Order cancelled; the vendor has been told."); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
+    try { await poUpdate(id, { status: ok ? "received" : "issue", receive: { at: nowIso(), by: S.uid, byName: me().name || "", ok, note }, _note: note }, ok ? "Confirmed delivery received" : "Reported a delivery problem", ok ? "received" : "issue");
+      if (ok) { try { await addToStock(S.gro.orders[id]); } catch (_) { toast("Received, but the stock couldn't be updated."); } }
+      toast(ok ? "Marked as received and added to stock" : "Problem reported to the vendor"); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
+  ACT.poCancel = async () => { const note = String(S.f.f_cxNote || "").trim(); if (!note) return toast("Write the reason for cancelling."); const o = S.gro.orders[S.openPO];
+    try { await poUpdate(S.openPO, { status: "cancelled", cancelled: { at: nowIso(), by: S.uid, note }, _note: note }, "Cancelled grocery order", o.approval ? "cancelled" : null); toast(o.approval ? "Order cancelled; the vendor has been told." : "Order cancelled."); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
   ACT.poResend = () => { notify(S.openPO, "new"); toast("Email sent to the vendor again."); };
 
   /* ---- payments (owner) ---- */
@@ -275,6 +379,7 @@
   S.vendRegs = null;
   async function loadVendRegs() { const { data } = await sbc().from("members").select("*").eq("requested_role", "vendor").order("registered_at", { ascending: false }); S.vendRegs = data || []; softRender(); }
   ADMIN.vendors = () => {
+    if (!canManage()) return `<div class="card"><h2>Vendors</h2><p class="small muted">Only people who manage groceries can see vendors.</p></div>`;
     startGro(); if (!S.gro.ready) return `<div class="loader">Loading vendors…</div>`;
     const pend = (S.vendRegs || []).filter((m) => m.status === "pending"); const unpaid = Object.values(S.gro.orders).filter((o) => payable(o) && !isPaid(o));
     const t = S.venTab || (pend.length ? "reg" : "list");
@@ -312,21 +417,38 @@
       <h3>Paid</h3><div class="tw"><table class="t"><tbody>${paid.map(row).join("") || `<tr><td class="muted">No payments yet.</td></tr>`}</tbody></table></div>`;
   }
 
+
+  /* ---- Access (Super Admin shares Groceries with chosen people) ---- */
+  S.groPeople = null;
+  async function loadPeople() { const { data } = await sbc().from("members").select("id,name,email,role,status,gro_access,can_order,app_uid").eq("status", "approved").order("name"); S.groPeople = (data || []).filter((m) => m.role !== "vendor"); softRender(); }
+  function accessView() {
+    if (!S.groPeople) { loadPeople(); return `<div class="loader">Loading people…</div>`; }
+    const lvl = (m) => (m.role === "super" ? "super" : m.gro_access || (m.can_order ? "order" : ""));
+    return `<p class="small muted" style="margin-top:8px">Choose who can use Groceries. <b>View</b> = see orders, stock and spending. <b>Order & stock</b> = also count stock and submit orders (they come to you for approval). <b>Manage</b> = also approve orders, vendors and payments. Everyone else can't see Groceries at all.</p>
+      <div class="tw"><table class="t"><thead><tr><th>Person</th><th>Role</th><th>Grocery access</th></tr></thead><tbody>${S.groPeople.map((m) => `<tr><td>${esc(m.name || m.email)}<div class="tiny muted">${esc(m.email)}</div></td><td class="small">${esc({ super: "Super Admin", admin: "Admin", head: "Dept Head", staff: "Staff" }[m.role] || m.role)}</td>
+        <td>${lvl(m) === "super" ? `<span class="chip gold">Full (Super Admin)</span>` : `<select data-groacc="${esc(m.id)}">${[["", "No access"], ["view", "View"], ["order", "Order & stock"], ["manage", "Manage"]].map(([k, l]) => `<option value="${k}" ${lvl(m) === k ? "selected" : ""}>${l}</option>`).join("")}</select>`}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+  document.addEventListener("change", async (e) => { const t = e.target; if (!t.dataset || !t.dataset.groacc) return; const m = (S.groPeople || []).find((x) => x.id === t.dataset.groacc);
+    const { error } = await sbc().rpc("admin_set_gro_access", { p_id: m.id, p_level: t.value || null }); if (error) { toast(error.message); return loadPeople(); }
+    m.gro_access = t.value || null; m.can_order = ["order", "manage"].includes(t.value); window.__drLog(t.value ? "Shared grocery access" : "Removed grocery access", { about: m.app_uid, aboutName: m.name || m.email, detail: { view: "View", order: "Order & stock", manage: "Manage" }[t.value] || "No access" });
+    toast(`${m.name || m.email}: ${{ view: "view only", order: "can count stock and order", manage: "can manage groceries" }[t.value] || "no grocery access"}`); });
+
   /* ======================= WIRING: tabs, staff nav, views ======================= */
   const _drawAdminTabs = drawAdminTabs;
-  drawAdminTabs = function () { _drawAdminTabs(); if (!S.isOwner) return; startGro(); const chk = Object.values(S.gro.orders).filter((o) => o.status === "delivered" || o.status === "issue").length;
+  drawAdminTabs = function () { _drawAdminTabs(); if (!S.isOwner) return; startGro(); const all = Object.values(S.gro.orders);
+    const chk = all.filter((o) => o.status === "delivered" || o.status === "issue").length + (canManage() ? all.filter((o) => o.status === "review").length : 0);
     const pend = (S.vendRegs || []).filter((m) => m.status === "pending").length;
     const add = (k, l, c) => `<button class="tab" data-act="tab" data-k="${k}" aria-current="${S.tab === k}">${l}${c ? `<span class="cnt">${c}</span>` : ""}</button>`;
-    const box = $("#tabsIn"); const st = box.querySelector('[data-k="map"]'); const html = add("groceries", "Groceries", chk) + add("vendors", "Vendors", pend) + add("activity", "Activity");
+    const box = $("#tabsIn"); const st = box.querySelector('[data-k="map"]'); const html = (canView() ? add("groceries", "Groceries", chk) : "") + (canManage() ? add("vendors", "Vendors", pend) : "") + add("activity", "Activity");
     if (st) st.insertAdjacentHTML("beforebegin", html); else box.insertAdjacentHTML("beforeend", html); };
-  setInterval(() => { if (S.isOwner && groStarted && !document.hidden) loadVendRegs(); }, 120000);
+  setInterval(() => { if (canManage() && groStarted && !document.hidden) loadVendRegs(); }, 120000);
   const CART = '<svg viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h11l2-8H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg>';
   const _drawStaffNav = drawStaffNav;
-  drawStaffNav = function () { _drawStaffNav(); if (!canOrder() || S.viewAs) return; startGro(); $("#bnavIn").insertAdjacentHTML("beforeend", `<button data-act="stab" data-k="order" aria-current="${S.stab === "order"}">${CART}Order</button>`); };
+  drawStaffNav = function () { _drawStaffNav(); if (!canView() || S.viewAs) return; startGro(); $("#bnavIn").insertAdjacentHTML("beforeend", `<button data-act="stab" data-k="order" aria-current="${S.stab === "order"}">${CART}Groceries</button>`); };
   const _staffView = staffView;
   staffView = function () {
     const banner = S.viewAs ? `<div class="banner info" style="position:sticky;top:0;z-index:5"><div><b class="t">Viewing as ${esc(nameOf(S.viewAs.uid))} — view only</b><span class="small">This is exactly what they see. Buttons won't change anything.</span></div><button class="btn sm gold" data-act="exitViewAs">Exit</button></div>` : "";
-    if (S.stab === "order" && canOrder() && !S.viewAs) return banner + groStaffView();
+    if (S.stab === "order" && canView() && !S.viewAs) return banner + groStaffView();
     let h = _staffView();
     if (S.stab === "me" && S.mySelf && S.myHr) { loadMyLogs(); h += `<div class="card"><h2>My activity</h2><p class="small muted">Only you (and the owner) can see this.</p>${logList(S.myLogs, false)}</div>`; }
     return banner + h;

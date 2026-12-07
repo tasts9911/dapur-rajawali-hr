@@ -8,6 +8,6 @@
       { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
       { "key": "Permissions-Policy", "value": "geolocation=(self), camera=(self)" }
     ] },
-    { "source": "/(index.html|config.js|shim.js)?", "headers": [ { "key": "Cache-Control", "value": "no-cache" } ] }
+    { "source": "/(index.html|config.js|shim.js|ops.js|vendor.js)?", "headers": [ { "key": "Cache-Control", "value": "no-cache" } ] }
   ]
 }

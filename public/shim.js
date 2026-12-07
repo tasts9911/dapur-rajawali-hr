@@ -5,11 +5,13 @@
 (function () {
   "use strict";
   const CFG = window.DR_CONFIG || {};
-  const SUPPLY_CATS = [["V", "Sayur & herba (vegetables)"], ["B", "Buah (fruit)"], ["A", "Ayam, daging & telur"], ["L", "Ikan & makanan laut"], ["K", "Barang kering (beras, tepung, gula, mi)"], ["R", "Rempah, sos & perasa"], ["S", "Susu, santan & sejuk beku"], ["M", "Minuman & ais"], ["P", "Pembungkusan & pakai buang"], ["G", "Gas memasak (LPG)"], ["C", "Bahan pencuci & kebersihan"]];
+  const SUPPLY_CATS = [["V", "Sayur & herba (vegetables)"], ["B", "Buah (fruit)"], ["A", "Ayam, daging & telur"], ["L", "Ikan & makanan laut"], ["K", "Barang kering (beras, tepung, gula, mi)"], ["R", "Rempah, sos & perasa"], ["S", "Susu, santan & sejuk beku"], ["M", "Minuman & ais"], ["P", "Pembungkusan & pakai buang"], ["G", "Gas memasak (LPG)"], ["C", "Bahan pencuci & kebersihan"], ["O", "Lain-lain (other)"]];
+  const MY_BANKS = ["Maybank", "CIMB Bank", "Public Bank", "RHB Bank", "Hong Leong Bank", "AmBank", "Bank Islam", "Bank Rakyat", "BSN (Bank Simpanan Nasional)", "Bank Muamalat", "Affin Bank", "Alliance Bank", "OCBC Bank", "UOB Bank", "HSBC Bank", "Standard Chartered", "Agrobank", "Al Rajhi Bank", "MBSB Bank", "Kuwait Finance House", "GXBank", "AEON Bank", "Boost Bank"];
+  const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
   const PAY_TERMS = [["COD", "COD (cash on delivery)"], ["15", "15 days"], ["30", "30 days"], ["45", "45 days"], ["90", "90 days"]];
   const VTYPE = { enterprise: "Enterprise (SSM)", sdnbhd: "Sdn Bhd (SSM)", company: "Registered business (SSM)", freelance: "Freelance" };
   const catName = (k) => (SUPPLY_CATS.find((x) => x[0] === k) || [k, k])[1];
-  window.__drVend = { SUPPLY_CATS, PAY_TERMS, VTYPE, catName, termName: (t) => (PAY_TERMS.find((x) => x[0] === String(t)) || [t, t || "COD"])[1] };
+  window.__drVend = { SUPPLY_CATS, PAY_TERMS, VTYPE, catName, MY_BANKS, termName: (t) => (PAY_TERMS.find((x) => x[0] === String(t)) || [t, t || "COD"])[1] };
   const ROLE_NAME = { staff: "Staff", head: "Department Head", admin: "Admin", super: "Super Admin", vendor: "Vendor / Supplier" };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
@@ -265,52 +267,66 @@
           <label class="fld vco"><span>SSM registration no. <b class="req">*</b></span><input id="vSsm" placeholder="e.g. 202601234567 or AS0522733-H"></label>
           <label class="fld ven"><span>SSM expiry date <b class="req">*</b></span><input id="vExp" type="date"></label>
           <label class="fld full vfr" style="display:none"><span>MyKad no. <b class="req">*</b></span><input id="vIc" inputmode="numeric" placeholder="e.g. 900101-11-1234"></label>
-          <div class="fld full"><span>What do you supply? (choose all that apply) <b class="req">*</b></span><div id="vCats" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${SUPPLY_CATS.map(([k, l]) => `<label class="chip" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center;padding:6px 10px"><input type="checkbox" value="${k}" style="margin:0">${esc(l)}</label>`).join("")}</div></div>
+          <div class="fld full"><span>What do you supply? (choose all that apply) <b class="req">*</b></span><div id="vCats" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${SUPPLY_CATS.map(([k, l]) => `<label class="chip" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center;padding:6px 10px"><input type="checkbox" value="${k}" style="margin:0">${esc(l)}</label>`).join("")}</div><div id="vOther" style="display:none;margin-top:6px"><div id="vOtherList" style="display:flex;flex-direction:column;gap:6px"></div><button type="button" class="btn sm" id="vOtherAdd" style="margin-top:6px">+ Add another</button></div></div>
           <label class="fld full"><span>Business address <b class="req">*</b></span><input id="vAddr" placeholder="No., street, town, postcode"></label>
           <label class="fld"><span>Payment terms <b class="req">*</b></span><select id="vTerms">${PAY_TERMS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
           <label class="fld"><span>Contact email (optional)</span><input id="vEmail" type="email" placeholder="${esc(ME.email)}"></label>
-          <label class="fld"><span>Bank <b class="req">*</b></span><input id="vBank" placeholder="e.g. Maybank"></label>
+          <label class="fld"><span>Bank <b class="req">*</b></span><select id="vBankSel"><option value="">Choose bank…</option>${MY_BANKS.map((b) => `<option>${esc(b)}</option>`).join("")}<option value="__other">Other (type the name)</option></select><input id="vBank" placeholder="Bank name" style="display:none;margin-top:6px"></label>
           <label class="fld"><span>Account no. <b class="req">*</b></span><input id="vAcc" inputmode="numeric"></label>
-          <label class="fld full"><span>Bank QR (DuitNow) or bank statement header <b class="req">*</b></span><input id="vQr" type="file" accept="image/*,application/pdf"><span class="tiny muted" id="vQrSt"></span></label>
+          <label class="fld full"><span>Bank QR (DuitNow) or bank statement header <b class="req">*</b></span><input id="vQr" type="file" accept="image/*,application/pdf"><span class="small" id="vQrSt" style="display:block;margin-top:4px"></span></label>
           <p class="tiny muted full">Orders and payment emails go to the contact email; if blank, to ${esc(ME.email)}. You'll upload your SSM certificate in the supplier portal after approval.</p></div></div>
         <label class="fld full"><span>Position or note for the owner (optional)</span><input id="rgNote" value="${esc(ME.note || "")}" placeholder="e.g. Kitchen Helper, referred by Chef Ali"></label>
       </div>
+      <div id="rgErr" class="banner bad" style="display:none"><div><b class="t">Can't send yet</b><span class="small" id="rgErrT"></span></div></div>
       <div class="row" style="justify-content:space-between"><button class="btn ghost" id="rgOut">Sign out</button><button class="btn gold" id="rgSend">Send for approval</button></div>`);
     if (ME.requested_role) g.querySelector("#rgRole").value = ME.requested_role;
     const vd = ME.vendor || {}, $g = (q) => g.querySelector(q); let qrDoc = vd.bankDoc || null;
     $g("#vType").value = vd.type === "company" ? "sdnbhd" : vd.type || "enterprise"; $g("#vBiz").value = vd.bizName || ""; $g("#vSsm").value = vd.ssm || ""; $g("#vExp").value = vd.ssmExpiry || ""; $g("#vIc").value = vd.ic || ""; $g("#vAddr").value = vd.address || ""; $g("#vBank").value = vd.bank || ""; $g("#vAcc").value = vd.account || ""; $g("#vTerms").value = vd.terms || "COD"; $g("#vEmail").value = vd.email || "";
     g.querySelectorAll("#vCats input").forEach((c) => (c.checked = (vd.cats || []).includes(c.value)));
+    const otherRow = (v) => { const d = document.createElement("div"); d.className = "row"; d.style.gap = "6px"; d.innerHTML = `<input class="vOtherIn" placeholder="e.g. Kuih-muih, roti canai beku" style="flex:1"><button type="button" class="btn sm ghost" aria-label="Remove">✕</button>`; d.querySelector("input").value = v || ""; d.querySelector("button").onclick = () => { d.remove(); if (!g.querySelector(".vOtherIn")) otherRow(""); }; $g("#vOtherList").appendChild(d); return d; };
+    (vd.otherCats && vd.otherCats.length ? vd.otherCats : [""]).forEach(otherRow);
+    $g("#vOtherAdd").onclick = () => otherRow("").querySelector("input").focus();
+    const syncOther = () => { $g("#vOther").style.display = g.querySelector('#vCats input[value="O"]').checked ? "" : "none"; };
+    g.querySelector('#vCats input[value="O"]').onchange = syncOther; syncOther();
+    if (vd.bank) { if (MY_BANKS.includes(vd.bank)) $g("#vBankSel").value = vd.bank; else { $g("#vBankSel").value = "__other"; $g("#vBank").style.display = ""; } }
+    $g("#vBankSel").onchange = () => { const o = $g("#vBankSel").value === "__other"; $g("#vBank").style.display = o ? "" : "none"; if (!o) $g("#vBank").value = ""; else $g("#vBank").focus(); };
+    const showErr = (m) => { $g("#rgErr").style.display = m ? "" : "none"; $g("#rgErrT").textContent = m || ""; if (m) { gToast(m); $g("#rgErr").scrollIntoView({ block: "nearest" }); } };
     if (qrDoc) $g("#vQrSt").textContent = "Uploaded: " + (qrDoc.name || "file") + " (choose a file to replace)";
-    $g("#vQr").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 10 * 1024 * 1024) return gToast("File is too big (max 10 MB).");
-      $g("#vQrSt").textContent = "Uploading…"; const ext = ((f.name || "").match(/\.[A-Za-z0-9]{1,6}$/) || [""])[0].toLowerCase(); const id = `reg/${AUTH.id}/${crypto.randomUUID()}${ext}`;
-      const { error } = await sb.storage.from("files").upload(id, f, { contentType: f.type || "application/octet-stream" });
-      if (error) { $g("#vQrSt").textContent = ""; return gToast("Couldn't upload. Try a photo or a smaller file."); }
-      qrDoc = { id, name: f.name, type: f.type || "", at: new Date().toISOString() }; $g("#vQrSt").textContent = "Uploaded: " + f.name; };
-    const syncV = () => { const isV = $g("#rgRole").value === "vendor", t = $g("#vType").value, co = t !== "freelance"; $g("#rgVendor").style.display = isV ? "" : "none"; g.querySelectorAll(".vco").forEach((x) => (x.style.display = co ? "" : "none")); g.querySelectorAll(".ven").forEach((x) => (x.style.display = t === "enterprise" ? "" : "none")); g.querySelectorAll(".vfr").forEach((x) => (x.style.display = co ? "none" : "")); $g("#rgNote").closest("label").querySelector("span").textContent = isV ? "Note for the owner (optional)" : "Position or note for the owner (optional)"; };
+    const qrSt = (t, bad) => { const e = $g("#vQrSt"); e.textContent = t; e.style.color = bad ? "#c0392b" : ""; e.style.fontWeight = bad ? "600" : ""; };
+    $g("#vQr").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; qrDoc = null; $g("#rgSend").disabled = true;
+      if (f.size > 20 * 1024 * 1024) { e.target.value = ""; $g("#rgSend").disabled = false; return qrSt(`This file is ${(f.size / 1048576).toFixed(1)} MB. The limit is 20 MB — take a photo or screenshot of the QR / bank header instead.`, true); }
+      qrSt("Uploading… please wait"); const ext = ((f.name || "").match(/\.[A-Za-z0-9]{1,6}$/) || [""])[0].toLowerCase(); const id = `reg/${AUTH.id}/${uuid()}${ext}`;
+      try { const { error } = await sb.storage.from("files").upload(id, f, { contentType: f.type || "application/octet-stream" }); if (error) throw error;
+        qrDoc = { id, name: f.name, type: f.type || "", at: new Date().toISOString() }; qrSt("✓ Uploaded: " + f.name); showErr(""); }
+      catch (er) { qrSt("Upload failed: " + ((er && er.message) || "connection problem") + ". Try again, or use a photo.", true); }
+      finally { $g("#rgSend").disabled = false; } };
+    const syncV = () => { showErr(""); const isV = $g("#rgRole").value === "vendor", t = $g("#vType").value, co = t !== "freelance"; $g("#rgVendor").style.display = isV ? "" : "none"; g.querySelectorAll(".vco").forEach((x) => (x.style.display = co ? "" : "none")); g.querySelectorAll(".ven").forEach((x) => (x.style.display = t === "enterprise" ? "" : "none")); g.querySelectorAll(".vfr").forEach((x) => (x.style.display = co ? "none" : "")); $g("#rgNote").closest("label").querySelector("span").textContent = isV ? "Note for the owner (optional)" : "Position or note for the owner (optional)"; };
     $g("#rgRole").onchange = syncV; $g("#vType").onchange = syncV; syncV();
     g.querySelector("#rgOut").onclick = signOut;
     g.querySelector("#rgSend").onclick = async (ev) => {
       const name = g.querySelector("#rgName").value.trim(), phone = g.querySelector("#rgPhone").value.trim(), role = g.querySelector("#rgRole").value, note = g.querySelector("#rgNote").value.trim();
-      if (!name || !phone || !role) return gToast("Fill in your name, phone and what you're registering as.");
+      if (!name || !phone || !role) return showErr("Fill in your name, phone and what you're registering as.");
       let vendor = null;
       if (role === "vendor") {
         const cats = [...g.querySelectorAll("#vCats input:checked")].map((c) => c.value);
-        vendor = { type: $g("#vType").value, bizName: $g("#vBiz").value.trim().toUpperCase(), ssm: $g("#vSsm").value.trim().toUpperCase(), ssmExpiry: $g("#vExp").value, ic: $g("#vIc").value.trim(), cats, supplies: cats.map(catName).join(", "), address: $g("#vAddr").value.trim(), terms: $g("#vTerms").value, email: $g("#vEmail").value.trim().toLowerCase(), bank: $g("#vBank").value.trim(), account: $g("#vAcc").value.trim(), bankDoc: qrDoc };
+        vendor = { type: $g("#vType").value, bizName: $g("#vBiz").value.trim().toUpperCase(), ssm: $g("#vSsm").value.trim().toUpperCase(), ssmExpiry: $g("#vExp").value, ic: $g("#vIc").value.trim(), cats, otherCats: cats.includes("O") ? [...g.querySelectorAll(".vOtherIn")].map((i) => i.value.trim()).filter(Boolean) : [], supplies: "", address: $g("#vAddr").value.trim(), terms: $g("#vTerms").value, email: $g("#vEmail").value.trim().toLowerCase(), bank: $g("#vBankSel").value === "__other" ? $g("#vBank").value.trim() : $g("#vBankSel").value, account: $g("#vAcc").value.trim(), bankDoc: qrDoc };
         if (vendor.type === "freelance") { vendor.bizName = vendor.bizName || name.toUpperCase(); vendor.ssm = ""; vendor.ssmExpiry = ""; } else vendor.ic = "";
         if (vendor.type !== "enterprise") vendor.ssmExpiry = "";
-        if (vendor.type !== "freelance" && (!vendor.bizName || !vendor.ssm)) return gToast("Enter the business name and SSM registration number.");
-        if (vendor.type === "enterprise" && !vendor.ssmExpiry) return gToast("Enter the SSM expiry date.");
-        if (vendor.type === "enterprise" && vendor.ssmExpiry < new Date().toISOString().slice(0, 10)) return gToast("Your SSM registration has expired. Renew it first, then register.");
-        if (vendor.type === "freelance" && vendor.ic.replace(/\D/g, "").length !== 12) return gToast("Enter your 12-digit MyKad number.");
-        if (!cats.length) return gToast("Choose at least one thing you supply.");
-        if (!vendor.address) return gToast("Enter your business address.");
-        if (vendor.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vendor.email)) return gToast("Check the contact email.");
-        if (!vendor.bank || !vendor.account) return gToast("Enter your bank and account number.");
-        if (!qrDoc) return gToast("Upload your bank QR or bank statement header.");
+        if (vendor.type !== "freelance" && (!vendor.bizName || !vendor.ssm)) return showErr("Enter the business name and SSM registration number.");
+        if (vendor.type === "enterprise" && !vendor.ssmExpiry) return showErr("Enter the SSM expiry date.");
+        if (vendor.type === "enterprise" && vendor.ssmExpiry < new Date().toISOString().slice(0, 10)) return showErr("Your SSM registration has expired. Renew it first, then register.");
+        if (vendor.type === "freelance" && vendor.ic.replace(/\D/g, "").length !== 12) return showErr("Enter your 12-digit MyKad number.");
+        if (!cats.length) return showErr("Choose at least one thing you supply.");
+        if (cats.includes("O") && !vendor.otherCats.length) return showErr("You ticked Lain-lain (other) — type what else you supply.");
+        vendor.supplies = cats.filter((c) => c !== "O").map(catName).concat(vendor.otherCats).join(", ");
+        if (!vendor.address) return showErr("Enter your business address.");
+        if (vendor.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vendor.email)) return showErr("Check the contact email.");
+        if (!vendor.bank || !vendor.account) return showErr("Enter your bank and account number.");
+        if (!qrDoc) return showErr($g("#vQrSt").textContent.startsWith("Uploading") ? "Wait for the bank QR upload to finish." : "Upload your bank QR or bank statement header (photo or PDF, up to 20 MB).");
       }
       ev.target.disabled = true;
       const { error } = await sb.rpc("submit_registration", { p_name: name, p_phone: phone, p_role: role, p_note: note, p_vendor: vendor });
-      if (error) { ev.target.disabled = false; return gToast(error.message); }
+      if (error) { ev.target.disabled = false; return showErr(error.message); }
       sb.functions.invoke("send-mail", { body: { kind: "registration" } }).catch(() => {});
       await loadMe(); route();
     };
@@ -423,7 +439,7 @@
   function vendorBox(v) {
     const V = window.__drVend, exp = v.ssmExpiry, expired = exp && exp < new Date().toISOString().slice(0, 10);
     return `<div class="small" style="background:var(--card,#fff);border-radius:8px;padding:8px 10px;line-height:1.6"><b>${esc(V.VTYPE[v.type] || v.type || "")}</b>${v.bizName ? ` · ${esc(v.bizName)}` : ""}${v.ssm ? ` · SSM <b>${esc(v.ssm)}</b>` : ""}${exp ? ` · expires <b style="${expired ? "color:#c0392b" : ""}">${esc(exp)}${expired ? " (EXPIRED)" : ""}</b>` : ""}${v.ic ? ` · MyKad ${esc(v.ic)}` : ""}
-      <br>Supplies: ${esc((v.cats || []).map(V.catName).join(", ") || v.supplies || "—")}${v.address ? `<br>Address: ${esc(v.address)}` : ""}<br>Payment terms: <b>${esc(V.termName(v.terms))}</b>${v.email ? ` · Email ${esc(v.email)}` : ""}${v.bank ? `<br>Bank: ${esc(v.bank)} ${esc(v.account || "")}` : ""}${v.bankDoc ? ` · <a href="#" data-open-file="${esc(v.bankDoc.id)}">View bank QR / header</a>` : ""}</div>`;
+      <br>Supplies: ${esc((v.cats || []).filter((c) => c !== "O").map(V.catName).concat(v.otherCats || []).join(", ") || v.supplies || "—")}${v.address ? `<br>Address: ${esc(v.address)}` : ""}<br>Payment terms: <b>${esc(V.termName(v.terms))}</b>${v.email ? ` · Email ${esc(v.email)}` : ""}${v.bank ? `<br>Bank: ${esc(v.bank)} ${esc(v.account || "")}` : ""}${v.bankDoc ? ` · <a href="#" data-open-file="${esc(v.bankDoc.id)}">View bank QR / header</a>` : ""}</div>`;
   }
   document.addEventListener("click", async (e) => { const a = e.target.closest && e.target.closest("[data-open-file]"); if (!a) return; e.preventDefault();
     const w = window.open("", "_blank"); const { data, error } = await sb.storage.from("files").createSignedUrl(a.dataset.openFile, 600); if (error || !data) { if (w) w.close(); return gToast("Couldn't open the file."); } if (w) w.location = data.signedUrl; else location.href = data.signedUrl; });
