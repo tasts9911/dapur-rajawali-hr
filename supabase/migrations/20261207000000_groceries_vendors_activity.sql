@@ -89,7 +89,7 @@ revoke all on function public.admin_set_can_order(uuid,boolean) from anon;
 --    vend/<vendor uid>/**  vendor profile, price list   read: admin, orderers, that vendor · write: admin, that vendor
 --    po/<id>               grocery orders (data.vendor)  read: admin, orderers, the vendor named in it · write: admin, orderers, that vendor
 --    cat/**                item catalogue                read: admin, orderers, vendors · write: admin, orderers
---    log/<id>              activity log (data.by)        read: admin, or your own · add: your own only
+--    log/<id>              activity log (data.by/about)  read: admin, your own, or entries about you · add: your own only
 ------------------------------------------------------------------
 create or replace function public.can_read_doc2(p text, d jsonb) returns boolean
 language sql stable security definer set search_path = public as $$
@@ -97,7 +97,7 @@ language sql stable security definer set search_path = public as $$
     when 'vend' then public.is_admin() or public.can_order() or (public.is_vendor() and split_part(p,'/',2) = public.my_app_uid())
     when 'po'   then public.is_admin() or public.can_order() or (public.is_vendor() and d->>'vendor' = public.my_app_uid())
     when 'cat'  then public.is_admin() or public.can_order() or public.is_vendor()
-    when 'log'  then public.is_admin() or (public.is_approved() and d->>'by' = public.my_app_uid())
+    when 'log'  then public.is_admin() or (public.is_approved() and public.my_app_uid() in (d->>'by', d->>'about'))
     else (not public.is_vendor() or split_part(p,'/',1) = 'pub') and public.can_read_doc(p)
   end
 $$;
@@ -123,6 +123,38 @@ create policy docs_update on public.docs for update to authenticated
   with check (public.can_write_doc2(path, data));
 create policy docs_delete on public.docs for delete to authenticated
   using (case split_part(path,'/',1) when 'log' then public.is_admin() when 'po' then public.is_admin() else public.can_write_doc2(path, data) end);
+
+-- Vendors may only: accept an order, record what they delivered (supply + receipt), and edit their own contact details.
+create or replace function public.docs_vendor_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare k text; allowed jsonb := '{}'::jsonb; ex boolean;
+begin
+  if auth.uid() is null or public.is_admin() or not public.is_vendor() then return new; end if;
+  if split_part(new.path,'/',1) = 'po' then
+    if tg_op = 'INSERT' then
+      select exists(select 1 from docs where path = new.path) into ex;
+      if not ex then raise exception 'Vendors cannot create orders' using errcode = '42501'; end if;
+      return new;
+    end if;
+    if old.data->>'status' in ('cancelled','received') then raise exception 'This order is closed' using errcode = '42501'; end if;
+    for k in select jsonb_object_keys(new.data) loop
+      if k in ('status','supply','acceptedAt','history') then allowed := allowed || jsonb_build_object(k, new.data->k); end if;
+    end loop;
+    if coalesce(allowed->>'status', old.data->>'status') not in ('accepted','delivered') then allowed := allowed - 'status'; end if;
+    new.data := old.data || allowed;
+  elsif split_part(new.path,'/',1) = 'vend' and split_part(new.path,'/',3) = '' then
+    if tg_op = 'UPDATE' then
+      new.data := (new.data - array['active','type','ssm','ic','bizName','email'])
+        || coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(old.data) e where e.key in ('active','type','ssm','ic','bizName','email')), '{}'::jsonb);
+    else
+      select exists(select 1 from docs where path = new.path) into ex;
+      if not ex then new.data := new.data || '{"active": false}'::jsonb; end if;
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists docs_vendor_guard on public.docs;
+create trigger docs_vendor_guard before insert or update on public.docs for each row execute function public.docs_vendor_guard();
 
 ------------------------------------------------------------------
 -- 3. Files: people who can order may open vendors' uploads (delivery receipts)

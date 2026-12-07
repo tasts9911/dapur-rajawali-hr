@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const CFG = window.DR_CONFIG || {};
-  const ROLE_NAME = { staff: "Staff", head: "Department Head", admin: "Admin", super: "Super Admin" };
+  const ROLE_NAME = { staff: "Staff", head: "Department Head", admin: "Admin", super: "Super Admin", vendor: "Vendor / Supplier" };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
@@ -50,17 +50,24 @@
     }
     return colSnap(rows);
   }
+  function guard(path) {
+    if (window.__drReadOnly) { const e = new Error("This is a view-only preview. Nothing was changed."); e.code = "readonly"; throw e; }
+    const c = window.__drCtx; if (c && !c.paths.includes(path)) c.paths.push(path);
+  }
   async function setDoc(path, obj) {
+    guard(path);
     const { error } = await sb.from("docs").upsert({ path, parent: parentOf(path), data: cleanObj(obj) });
     if (error) throw mkErr(error);
     notify(path);
   }
   async function mergeDoc(path, patch) {
+    guard(path);
     const { error } = await sb.rpc("doc_merge", { p_path: path, p_patch: cleanObj(patch) });
     if (error) throw mkErr(error);
     notify(path);
   }
   async function delDoc(path) {
+    guard(path);
     const { error } = await sb.from("docs").delete().eq("path", path);
     if (error) throw mkErr(error);
     notify(path);
@@ -139,6 +146,7 @@
   }
   const assets = {
     async upload(file) {
+      if (window.__drReadOnly) throw Object.assign(new Error("This is a view-only preview."), { code: "readonly" });
       const ext = ((file.name || "").match(/\.[A-Za-z0-9]{1,6}$/) || [""])[0].toLowerCase();
       const id = `${uploadFolder()}/${crypto.randomUUID()}${ext}`;
       const { error } = await sb.storage.from("files").upload(id, file, { contentType: file.type || "application/octet-stream", upsert: false });
@@ -245,17 +253,38 @@
         <label class="fld full"><span>Full name (as in IC) <b class="req">*</b></span><input id="rgName" value="${esc(n)}" style="text-transform:uppercase"></label>
         <label class="fld full"><span>Phone number <b class="req">*</b></span><input id="rgPhone" type="tel" value="${esc(ME.phone || "")}" placeholder="e.g. 012-3456789"></label>
         <label class="fld full"><span>Register as <b class="req">*</b></span><select id="rgRole">
-          <option value="">Choose…</option><option value="staff">Staff</option><option value="head">Department Head</option><option value="admin">Admin (office / management)</option></select></label>
+          <option value="">Choose…</option><option value="staff">Staff</option><option value="head">Department Head</option><option value="admin">Admin (office / management)</option><option value="vendor">Vendor / Supplier</option></select></label>
+        <div id="rgVendor" class="full" style="display:none;grid-column:1/-1"><div class="form">
+          <label class="fld full"><span>Business type <b class="req">*</b></span><select id="vType"><option value="company">Registered business (SSM)</option><option value="freelance">Freelance / individual</option></select></label>
+          <label class="fld full vco"><span>Business name (as registered with SSM) <b class="req">*</b></span><input id="vBiz" style="text-transform:uppercase"></label>
+          <label class="fld full vco"><span>SSM registration no. <b class="req">*</b></span><input id="vSsm" placeholder="e.g. 202601234567 or AS0522733-H"></label>
+          <label class="fld full vfr" style="display:none"><span>MyKad no. <b class="req">*</b></span><input id="vIc" inputmode="numeric" placeholder="e.g. 900101-11-1234"></label>
+          <label class="fld full"><span>What do you supply? <b class="req">*</b></span><input id="vSup" placeholder="e.g. vegetables, chicken, dry goods, ice"></label>
+          <label class="fld full"><span>Business / pickup address</span><input id="vAddr"></label>
+          <label class="fld"><span>Bank</span><input id="vBank" placeholder="e.g. Maybank"></label>
+          <label class="fld"><span>Account no.</span><input id="vAcc" inputmode="numeric"></label>
+          <p class="tiny muted full">You'll upload your SSM certificate in the supplier portal after approval.</p></div></div>
         <label class="fld full"><span>Position or note for the owner (optional)</span><input id="rgNote" value="${esc(ME.note || "")}" placeholder="e.g. Kitchen Helper, referred by Chef Ali"></label>
       </div>
       <div class="row" style="justify-content:space-between"><button class="btn ghost" id="rgOut">Sign out</button><button class="btn gold" id="rgSend">Send for approval</button></div>`);
     if (ME.requested_role) g.querySelector("#rgRole").value = ME.requested_role;
+    const vd = ME.vendor || {}, $g = (q) => g.querySelector(q);
+    $g("#vType").value = vd.type || "company"; $g("#vBiz").value = vd.bizName || ""; $g("#vSsm").value = vd.ssm || ""; $g("#vIc").value = vd.ic || ""; $g("#vSup").value = vd.supplies || ""; $g("#vAddr").value = vd.address || ""; $g("#vBank").value = vd.bank || ""; $g("#vAcc").value = vd.account || "";
+    const syncV = () => { const isV = $g("#rgRole").value === "vendor", co = $g("#vType").value === "company"; $g("#rgVendor").style.display = isV ? "" : "none"; g.querySelectorAll(".vco").forEach((x) => (x.style.display = co ? "" : "none")); g.querySelectorAll(".vfr").forEach((x) => (x.style.display = co ? "none" : "")); $g("#rgNote").closest("label").querySelector("span").textContent = isV ? "Note for the owner (optional)" : "Position or note for the owner (optional)"; };
+    $g("#rgRole").onchange = syncV; $g("#vType").onchange = syncV; syncV();
     g.querySelector("#rgOut").onclick = signOut;
     g.querySelector("#rgSend").onclick = async (ev) => {
       const name = g.querySelector("#rgName").value.trim(), phone = g.querySelector("#rgPhone").value.trim(), role = g.querySelector("#rgRole").value, note = g.querySelector("#rgNote").value.trim();
       if (!name || !phone || !role) return gToast("Fill in your name, phone and what you're registering as.");
+      let vendor = null;
+      if (role === "vendor") {
+        vendor = { type: $g("#vType").value, bizName: $g("#vBiz").value.trim().toUpperCase(), ssm: $g("#vSsm").value.trim().toUpperCase(), ic: $g("#vIc").value.trim(), supplies: $g("#vSup").value.trim(), address: $g("#vAddr").value.trim(), bank: $g("#vBank").value.trim(), account: $g("#vAcc").value.trim() };
+        if (vendor.type === "company" && (!vendor.bizName || !vendor.ssm)) return gToast("Enter the business name and SSM registration number.");
+        if (vendor.type === "freelance" && vendor.ic.replace(/\D/g, "").length !== 12) return gToast("Enter your 12-digit MyKad number.");
+        if (!vendor.supplies) return gToast("Tell us what you supply.");
+      }
       ev.target.disabled = true;
-      const { error } = await sb.rpc("submit_registration", { p_name: name, p_phone: phone, p_role: role, p_note: note });
+      const { error } = await sb.rpc("submit_registration", { p_name: name, p_phone: phone, p_role: role, p_note: note, p_vendor: vendor });
       if (error) { ev.target.disabled = false; return gToast(error.message); }
       sb.functions.invoke("send-mail", { body: { kind: "registration" } }).catch(() => {});
       await loadMe(); route();
@@ -304,6 +333,8 @@
   function startApp() {
     hideGate();
     if (started) return; started = true;
+    window.__drMe = ME;
+    if (ME.role === "vendor") { addHeaderButtons(); return startVendor(); }
     startRealtime();
     addHeaderButtons();
     window.__appReady = true;
@@ -311,6 +342,18 @@
     if (/[?&]users=1/.test(location.search) && isAdmin()) openUsers();
   }
 
+  function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.body.appendChild(s); }); }
+  function startVendor() {
+    startRealtime();
+    ["#tabs", "#bnav", "#modeBtn", "#homeBtn"].forEach((q) => { const e = document.querySelector(q); if (e) { e.hidden = true; e.style.display = "none"; } });
+    loadScript("/vendor.js?v=" + Date.now()).then(() => window.__vendorStart && window.__vendorStart(sb, ME)).catch(() => gToast("Couldn't load the supplier portal. Reload the page."));
+  }
+  /* activity log: one entry per action, readable by its author (and the person it is about) and by admins */
+  window.__drLog = async function (action, extra) {
+    if (!ME || ME.status !== "approved" || window.__drReadOnly) return;
+    const d = Object.assign({ by: ME.app_uid, byName: ME.name || ME.email, role: ME.role, action, at: new Date().toISOString() }, extra || {});
+    try { await sb.from("docs").insert({ path: "log/" + Date.now().toString(36) + newId().slice(0, 6), parent: "log", data: JSON.parse(JSON.stringify(d)) }); } catch (_) {}
+  };
   async function init() {
     const { data: { session } } = await sb.auth.getSession();
     if (!session) {
@@ -371,7 +414,7 @@
     const card = (u) => {
       const self = u.id === ME.id, seed = ["tasts90@gmail.com", "dapur.rajawali26@gmail.com"].includes(u.email);
       const locked = self || seed || (!sup && ["admin", "super"].includes(u.role));
-      const roleOpts = ["staff", "head", "admin", "super"].map((r) => `<option value="${r}" ${u.role === r ? "selected" : ""} ${!sup && (r === "admin" || r === "super") ? "disabled" : ""}>${ROLE_NAME[r]}</option>`).join("");
+      const roleOpts = ["staff", "head", "admin", "super", "vendor"].map((r) => `<option value="${r}" ${u.role === r ? "selected" : ""} ${!sup && (r === "admin" || r === "super") ? "disabled" : ""}>${ROLE_NAME[r]}</option>`).join("");
       const recOpts = [`<option value="${esc(u.app_uid)}">${STAFFREC.some((s) => s.uid === u.app_uid) ? "Linked: " + esc((STAFFREC.find((s) => s.uid === u.app_uid) || {}).name) : "New record (fills in the staff form)"}</option>`]
         .concat(STAFFREC.filter((s) => s.uid !== u.app_uid && !linked.has(s.uid)).map((s) => `<option value="${esc(s.uid)}">Existing staff: ${esc(s.name)}${s.email ? " · " + esc(s.email) : ""}</option>`)).join("");
       const waiting = u.status === "pending" && !u.registered_at;
@@ -379,6 +422,8 @@
         <div class="row between" style="gap:10px;flex-wrap:wrap"><div style="display:flex;gap:10px;align-items:center">${u.avatar ? `<img src="${esc(u.avatar)}" alt="" referrerpolicy="no-referrer" style="width:36px;height:36px;border-radius:50%">` : ""}<div><b>${esc(u.name || "(no name yet)")}</b><br><span class="small muted">${esc(u.email)}${u.phone ? " · " + esc(u.phone) : ""}</span></div></div>
         <div class="row" style="gap:6px">${chip(u.status)}<span class="chip">${ROLE_NAME[u.role]}</span></div></div>
         ${seed ? "" : waiting ? `<p class="small muted">Signed in but hasn't sent the registration form yet.</p>` : `<p class="small">Registered as <b>${esc(ROLE_NAME[u.requested_role] || "—")}</b>${u.registered_at ? ` · ${new Date(u.registered_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}` : ""}${u.note ? ` · “${esc(u.note)}”` : ""}</p>`}
+        ${u.vendor ? `<div class="small" style="background:var(--card,#fff);border-radius:8px;padding:8px 10px;line-height:1.6"><b>${u.vendor.type === "company" ? "Registered business" : "Freelance"}</b>${u.vendor.bizName ? ` · ${esc(u.vendor.bizName)}` : ""}${u.vendor.ssm ? ` · SSM <b>${esc(u.vendor.ssm)}</b>` : ""}${u.vendor.ic ? ` · MyKad ${esc(u.vendor.ic)}` : ""}<br>Supplies: ${esc(u.vendor.supplies || "—")}${u.vendor.address ? `<br>Address: ${esc(u.vendor.address)}` : ""}${u.vendor.bank ? `<br>Bank: ${esc(u.vendor.bank)} ${esc(u.vendor.account || "")}` : ""}</div>` : ""}
+        ${u.status === "approved" && ["staff", "head"].includes(u.role) ? `<label class="check" style="margin:0"><input type="checkbox" data-order="${u.id}" ${u.can_order ? "checked" : ""}><span>Can order groceries from vendors (e.g. Head of Chef)</span></label>` : ""}
         ${locked ? `<p class="tiny muted">${self ? "This is you." : seed ? "Owner account: always Super Admin." : "Only a Super Admin can change admin accounts."}</p>` : `
         <div class="form"><label class="fld"><span>Access</span><select data-f="role">${roleOpts}</select></label>
         <label class="fld"><span>Staff record</span><select data-f="app">${recOpts}</select></label>
@@ -398,6 +443,7 @@
     document.getElementById("usersX").onclick = closeUsers;
     document.getElementById("usersScrim").onclick = (e) => { if (e.target.id === "usersScrim") closeUsers(); };
     usersHost().querySelectorAll("[data-do]").forEach((b) => (b.onclick = () => decide(b)));
+    usersHost().querySelectorAll("[data-order]").forEach((c) => (c.onchange = async () => { const u = USERS.find((x) => x.id === c.dataset.order); const { error } = await sb.rpc("admin_set_can_order", { p_id: c.dataset.order, p_can: c.checked }); if (error) { c.checked = !c.checked; return gToast(error.message); } gToast(c.checked ? `${u.name}: can now order groceries` : `${u.name}: ordering switched off`); window.__drLog(c.checked ? "Allowed grocery ordering" : "Removed grocery ordering", { about: u.app_uid, aboutName: u.name }); await loadUsers(); }));
     const imp = document.getElementById("importFile"); if (imp) imp.onchange = () => importData(imp.files[0]);
   }
   async function decide(btn) {
@@ -406,6 +452,14 @@
     btn.disabled = true;
     const { error } = await sb.rpc("admin_set_member", { p_id: id, p_status: status, p_role: role, p_app_uid: app, p_note: note });
     if (error) { btn.disabled = false; return gToast(error.message); }
+    if (status === "approved" && role === "vendor") {
+      const app2 = app || u.app_uid, v = u.vendor || {};
+      const { data: ex } = await sb.from("docs").select("data").eq("path", "vend/" + app2).maybeSingle();
+      const prof = Object.assign({ name: u.name, email: u.email, phone: u.phone, createdAt: new Date().toISOString() }, v, (ex && ex.data) || {}, { active: true, approvedAt: new Date().toISOString() });
+      await sb.from("docs").upsert({ path: "vend/" + app2, parent: "vend", data: prof });
+    }
+    if (role === "vendor" && status !== "approved") { const app2 = app || u.app_uid; await sb.rpc("doc_merge", { p_path: "vend/" + app2, p_patch: { active: false } }); }
+    window.__drLog(status === "approved" ? (u.status === "approved" ? "Changed user access" : "Approved user") : status === "rejected" ? "Rejected registration" : status === "disabled" ? "Switched off user" : "Moved user back to waiting", { about: app || u.app_uid, aboutName: u.name || u.email, detail: ROLE_NAME[role] });
     if ((status === "approved" && u.status !== "approved") || (status === "rejected" && u.status !== "rejected"))
       sb.functions.invoke("send-mail", { body: { kind: "member_decision", id } }).then((r) => { if (r.error) gToast("Saved, but the email didn't send."); }).catch(() => {});
     gToast(status === "approved" ? `${u.name || u.email}: approved as ${ROLE_NAME[role]}` : status === "rejected" ? "Registration rejected" : status === "disabled" ? "Account switched off" : "Saved");

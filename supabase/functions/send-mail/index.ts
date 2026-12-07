@@ -46,14 +46,53 @@ Deno.serve(async (req) => {
       const { data: admins } = await svc.from("members").select("email").eq("status", "approved").in("role", ["admin", "super"]);
       const to = list((admins || []).map((a: { email: string }) => a.email));
       if (!to.length) return json({ ok: true, skipped: true });
-      const roleName = ({ staff: "Staff", head: "Department Head", admin: "Admin" } as Record<string, string>)[me.requested_role] || me.requested_role;
+      const roleName = ({ staff: "Staff", head: "Department Head", admin: "Admin", vendor: "Vendor / Supplier" } as Record<string, string>)[me.requested_role] || me.requested_role;
       await tx.sendMail({
         from, to,
         subject: `New registration: ${me.name || me.email} (${roleName})`,
-        text: `${me.name || ""} <${me.email}> registered on Dapur Rajawali HR as ${roleName}.\nPhone: ${me.phone || "-"}\nNote: ${me.note || "-"}\n\nApprove or reject: ${SITE}/?users=1`,
+        text: `${me.name || ""} <${me.email}> registered on Dapur Rajawali HR as ${roleName}.\nPhone: ${me.phone || "-"}\nNote: ${me.note || "-"}${me.vendor ? `\nBusiness: ${me.vendor.bizName || "-"} · ${me.vendor.type === "company" ? "SSM " + (me.vendor.ssm || "-") : "Freelance"}\nSupplies: ${me.vendor.supplies || "-"}` : ""}\n\nApprove or reject: ${SITE}/?users=1`,
       });
       await svc.from("members").update({ notified_at: new Date().toISOString() }).eq("id", me.id);
       return json({ ok: true });
+    }
+
+    // Grocery orders: the orderer (Head of Chef / admin) and the order's vendor notify each other
+    if (body.kind === "po_event") {
+      if (me.status !== "approved") return json({ error: "Not approved" }, 403);
+      const { data: row } = await svc.from("docs").select("data").eq("path", "po/" + String(body.id || "")).maybeSingle();
+      if (!row) return json({ error: "Order not found" }, 404);
+      const po = row.data as Record<string, any>;
+      const isVendor = me.role === "vendor" && me.app_uid === po.vendor;
+      const isOrderer = ["admin", "super"].includes(me.role) || me.can_order === true;
+      if (!isVendor && !isOrderer) return json({ error: "Not allowed" }, 403);
+      const fmt = (d: string) => new Date(d + "T00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+      const rm = (n: number) => "RM " + (Math.round((+n || 0) * 100) / 100).toFixed(2);
+      const lines = (po.lines || []).map((l: any) => `- ${l.name}: ${l.qty} ${l.unit || ""} @ ${rm(l.price)}`).join("\n");
+      const ev = String(body.event || "");
+      let to: string[] = [], subject = "", text = "";
+      if (isVendor && ["accepted", "delivered"].includes(ev)) {
+        const { data: by } = await svc.from("members").select("email").eq("app_uid", po.by).maybeSingle();
+        to = list([by && by.email, FROM].filter(Boolean));
+        const sup = po.supply || {};
+        const sl = (sup.lines || []).map((l: any) => `- ${l.name}: ${l.qty} ${l.unit || ""} @ ${rm(l.price)}`).join("\n");
+        subject = ev === "accepted" ? `${po.no} accepted by ${po.vendorName}` : `${po.no} delivered by ${po.vendorName}${sup.changed ? " — items/prices changed" : ""}`;
+        text = ev === "accepted"
+          ? `${po.vendorName} accepted order ${po.no} for delivery on ${fmt(po.deliverOn)}.\n\n${SITE}`
+          : `${po.vendorName} recorded the delivery for ${po.no} (${fmt(po.deliverOn)}).\n${sup.changed ? "\nWhat was supplied is DIFFERENT from the order. Please check the receipt.\n" : ""}\nSupplied:\n${sl}\nTotal: ${rm(sup.total)} (ordered estimate ${rm(po.estTotal)})${sup.note ? "\nVendor note: " + sup.note : ""}\n\nCheck and confirm: ${SITE}`;
+      } else if (isOrderer && ["new", "cancelled", "issue", "received"].includes(ev)) {
+        const { data: v } = await svc.from("members").select("email").eq("app_uid", po.vendor).maybeSingle();
+        to = list([v && v.email]);
+        const r = po.receive || {}, c = po.cancelled || {};
+        subject = ev === "new" ? `Pesanan baru / New order ${po.no} — hantar ${fmt(po.deliverOn)}` : ev === "cancelled" ? `Pesanan dibatalkan / Order cancelled: ${po.no}` : ev === "issue" ? `Masalah penghantaran / Delivery problem: ${po.no}` : `Diterima / Received: ${po.no}`;
+        text = ev === "new"
+          ? `Assalamualaikum ${po.vendorName},\n\nPesanan baru daripada Dapur Rajawali. Sila hantar pada ${fmt(po.deliverOn)}.\nNew order from Dapur Rajawali. Please deliver on ${fmt(po.deliverOn)}.\n\nOrder ${po.no} (by ${po.byName || "Dapur Rajawali"}):\n${lines}\nEstimated total: ${rm(po.estTotal)}${po.note ? "\nNote: " + po.note : ""}\n\nIf anything you deliver is different (item, quantity or price), record what you actually supplied and upload the receipt in the supplier portal:\n${SITE}\n\nDapur Rajawali`
+          : ev === "cancelled" ? `Order ${po.no} for ${fmt(po.deliverOn)} has been cancelled.${c.note ? "\nReason: " + c.note : ""}\n\nDapur Rajawali`
+          : ev === "issue" ? `There is a problem with the delivery for ${po.no}.\n${r.note ? "Note: " + r.note : ""}\n\nPlease check and update in the supplier portal: ${SITE}\n\nDapur Rajawali`
+          : `Delivery for ${po.no} has been received and confirmed. Thank you.\n\nDapur Rajawali`;
+      } else return json({ error: "Not allowed" }, 403);
+      if (!to.length) return json({ ok: true, skipped: true });
+      const info = await tx.sendMail({ from, to, subject, text });
+      return json({ id: info.messageId });
     }
 
     // Everything else: admins only
@@ -64,7 +103,7 @@ Deno.serve(async (req) => {
       const { data: t } = await svc.from("members").select("*").eq("id", body.id).maybeSingle();
       if (!t) return json({ error: "User not found" }, 404);
       const ok = t.status === "approved";
-      const roleName = ({ staff: "Staff", head: "Department Head", admin: "Admin", super: "Super Admin" } as Record<string, string>)[t.role] || t.role;
+      const roleName = ({ staff: "Staff", head: "Department Head", admin: "Admin", super: "Super Admin", vendor: "Vendor / Supplier" } as Record<string, string>)[t.role] || t.role;
       const info = await tx.sendMail({
         from, to: t.email, cc: FROM,
         subject: ok ? "Akaun diluluskan / Account approved — Dapur Rajawali HR" : "Pendaftaran tidak diluluskan / Registration not approved — Dapur Rajawali HR",
