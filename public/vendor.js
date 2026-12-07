@@ -83,54 +83,85 @@
   }
   act("vAccept", async () => { const o = V.orders[V.open]; try { await poUpdate(o, { status: "accepted", acceptedAt: nowIso() }, "Accepted order"); notify(o.id, "accepted"); toast("Order accepted. Dapur Rajawali has been told."); } catch (e) { toast(vErr(e)); } drawModal(); vRender(); });
 
-  /* ---- record delivery ---- */
+  /* ---- record delivery: qty (same or corrected) + line amount → unit price; photos + receipts ---- */
   act("vDeliver", () => { const o = V.orders[V.open]; const prev = o.supply;
     const byId = {}; (prev ? prev.lines : []).forEach((l) => (byId[l.id] = l));
-    V.del = { lines: o.lines.map((l) => ({ id: l.id, name: l.name, unit: l.unit, oq: l.qty, op: l.price, qty: byId[l.id] ? byId[l.id].qty : prev ? 0 : l.qty, price: byId[l.id] ? byId[l.id].price : l.price })),
-      extra: prev ? prev.lines.filter((l) => !o.lines.some((x) => x.id === l.id)).map((l) => ({ ...l })) : [], note: prev ? prev.note || "" : "", receipt: prev ? prev.receipt || null : null };
+    V.del = { lines: o.lines.map((l) => { const p = byId[l.id]; return { id: l.id, name: l.name, unit: l.unit, oq: l.qty, same: p ? r2(p.qty) === r2(l.qty) : true, qty: p ? p.qty : l.qty, amount: p ? (p.amount != null ? p.amount : r2(p.qty * p.price)) : "" }; }),
+      extra: prev ? prev.lines.filter((l) => !o.lines.some((x) => x.id === l.id)).map((l) => ({ id: l.id, name: l.name, unit: l.unit, qty: l.qty, amount: l.amount != null ? l.amount : r2(l.qty * l.price) })) : [],
+      note: prev ? prev.note || "" : "", photos: prev ? (prev.photos || []).slice() : [], receipts: prev ? (prev.receipts || (prev.receipt ? [prev.receipt] : [])).slice() : [] };
     drawModal(); });
-  const delLines = () => V.del.lines.map((l) => ({ id: l.id, name: l.name, unit: l.unit, qty: r2(l.qty), price: r2(l.price) })).filter((l) => l.qty > 0)
-    .concat(V.del.extra.filter((l) => String(l.name || "").trim() && +l.qty > 0).map((l) => ({ id: l.id, name: String(l.name).trim(), unit: l.unit || "", qty: r2(l.qty), price: r2(l.price) })));
-  const delChanged = () => V.del.lines.some((l) => r2(l.qty) !== r2(l.oq) || r2(l.price) !== r2(l.op)) || V.del.extra.some((l) => String(l.name || "").trim() && +l.qty > 0);
-  const delTotal = () => r2(delLines().reduce((n, l) => n + l.qty * l.price, 0));
+  const lineQty = (l) => (l.same ? +l.oq : +l.qty || 0);
+  const unitPrice = (qty, amount) => (qty > 0 && +amount > 0 ? r2(+amount / qty) : 0);
+  const delLines = () => V.del.lines.map((l) => { const q = r2(lineQty(l)); return { id: l.id, name: l.name, unit: l.unit, qty: q, amount: r2(l.amount), price: unitPrice(q, l.amount) }; }).filter((l) => l.qty > 0)
+    .concat(V.del.extra.filter((l) => String(l.name || "").trim() && +l.qty > 0).map((l) => ({ id: l.id, name: String(l.name).trim(), unit: l.unit || "", qty: r2(l.qty), amount: r2(l.amount), price: unitPrice(+l.qty, l.amount) })));
+  const delChanged = () => V.del.lines.some((l) => r2(lineQty(l)) !== r2(l.oq)) || V.del.extra.some((l) => String(l.name || "").trim() && +l.qty > 0);
+  const delTotal = () => r2(delLines().reduce((n, l) => n + (+l.amount || 0), 0));
+  function priceHint(id, unit, qty, amount) { const lo = lastOwn(id); const up = unitPrice(qty, amount);
+    let h = up ? `<div class="small"><b>RM ${up.toFixed(2)}</b> / ${esc(unit)}</div>` : `<div class="tiny muted">unit price shows here</div>`;
+    if (lo) { const diff = up && Math.abs(up - lo.price) >= 0.005; h += `<div class="tiny ${diff ? "" : "muted"}">Last: RM ${(+lo.price).toFixed(2)} · ${mmm(lo.at)}</div>`;
+      if (diff) h += `<span class="chip ${up > lo.price ? "bad" : "ok"}" style="font-size:.68rem">${up > lo.price ? "▲" : "▼"} ${Math.abs(((up - lo.price) / lo.price) * 100).toFixed(0)}% — price changed</span>`; }
+    else h += `<div class="tiny muted">First time — no last price</div>`;
+    return h; }
+  const thumbs = (arr, kind) => arr.map((f, i) => `<span class="chip ok" style="display:inline-flex;gap:6px;align-items:center">📷 <a href="#" data-act="viewFile" data-id="${esc(f.id)}" data-name="${esc(f.name || kind)}" data-type="${esc(f.type || "")}">${esc((f.name || kind).slice(0, 24))}</a><a href="#" data-act="vDelFile" data-kind="${kind}" data-i="${i}" aria-label="Remove">✕</a></span>`).join(" ");
   function deliveryForm(o) {
     const d = V.del; const ch = delChanged();
-    const rows = d.lines.map((l, i) => { const diff = r2(l.qty) !== r2(l.oq) || r2(l.price) !== r2(l.op);
-      return `<tr data-row="${i}"${diff ? ' style="background:var(--bad-soft,#fde8e6)"' : ""}><td>${esc(l.name)}<div class="tiny muted">Ordered ${l.oq} ${esc(l.unit)} @ ${RM(l.op)}</div></td>
-        <td style="width:96px"><input type="number" min="0" step="0.01" data-vd="qty" data-i="${i}" value="${esc(l.qty)}" style="width:100%" aria-label="Quantity supplied"></td><td class="small">${esc(l.unit)}</td>
-        <td style="width:104px"><input type="number" min="0" step="0.01" data-vd="price" data-i="${i}" value="${esc(l.price)}" style="width:100%" aria-label="Price per unit"></td></tr>`; }).join("");
-    const ex = d.extra.map((l, i) => `<tr style="background:var(--bad-soft,#fde8e6)"><td><input data-vx="name" data-i="${i}" value="${esc(l.name || "")}" placeholder="Item name" style="width:100%"></td><td><input type="number" min="0" step="0.01" data-vx="qty" data-i="${i}" value="${esc(l.qty || "")}" style="width:100%"></td><td><input data-vx="unit" data-i="${i}" value="${esc(l.unit || "")}" placeholder="kg" style="width:56px"></td><td><input type="number" min="0" step="0.01" data-vx="price" data-i="${i}" value="${esc(l.price || "")}" style="width:100%"></td><td><button class="btn sm ghost" data-act="vDelExtra" data-i="${i}" aria-label="Remove">✕</button></td></tr>`).join("");
-    return `<div class="row between"><div><h2>Record delivery · ${esc(o.no)}</h2><p class="small muted">Enter what you actually supplied for ${fmtD(o.deliverOn)}. Set quantity 0 for anything you didn't send.</p></div><button class="btn ghost" data-act="vDelBack" aria-label="Back">✕</button></div>
-      <div class="tw"><table class="t"><thead><tr><th>Item</th><th>Qty supplied</th><th>Unit</th><th>Price / unit (RM)</th><th></th></tr></thead><tbody>${rows}${ex}</tbody></table></div>
+    const rows = d.lines.map((l, i) => { const q = lineQty(l); const diff = r2(q) !== r2(l.oq);
+      return `<tr${diff ? ' style="background:var(--bad-soft,#fde8e6)"' : ""}><td><b>${esc(l.name)}</b><div class="small">Ordered <b>${l.oq} ${esc(l.unit)}</b></div></td>
+        <td style="min-width:150px"><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-vd="same" data-i="${i}" ${l.same ? "checked" : ""}> Same as ordered</label>
+          ${l.same ? `<div class="small muted">${l.oq} ${esc(l.unit)}</div>` : `<div class="row" style="gap:4px;align-items:center"><input type="number" min="0" step="0.01" data-vd="qty" data-i="${i}" value="${esc(l.qty)}" style="width:90px" aria-label="Quantity delivered"> <span class="small">${esc(l.unit)}</span></div><div class="tiny muted">0 if not delivered</div>`}</td>
+        <td style="width:120px">${q > 0 ? `<input type="number" min="0" step="0.01" data-vd="amount" data-i="${i}" value="${esc(l.amount)}" placeholder="RM total" style="width:100%" aria-label="Total amount">` : `<span class="small muted">—</span>`}</td>
+        <td id="vUp${i}" style="min-width:130px">${q > 0 ? priceHint(l.id, l.unit, q, l.amount) : ""}</td></tr>`; }).join("");
+    const ex = d.extra.map((l, i) => `<tr style="background:var(--bad-soft,#fde8e6)"><td><input data-vx="name" data-i="${i}" value="${esc(l.name || "")}" placeholder="Item name (substitute / extra)" style="width:100%"></td>
+      <td><div class="row" style="gap:4px"><input type="number" min="0" step="0.01" data-vx="qty" data-i="${i}" value="${esc(l.qty || "")}" placeholder="Qty" style="width:70px"><input data-vx="unit" data-i="${i}" value="${esc(l.unit || "")}" placeholder="kg" style="width:52px"></div></td>
+      <td><input type="number" min="0" step="0.01" data-vx="amount" data-i="${i}" value="${esc(l.amount || "")}" placeholder="RM total" style="width:100%"></td>
+      <td><span id="vUx${i}" class="small">${unitPrice(+l.qty, l.amount) ? `RM ${unitPrice(+l.qty, l.amount).toFixed(2)} / ${esc(l.unit || "unit")}` : ""}</span> <button class="btn sm ghost" data-act="vDelExtra" data-i="${i}" aria-label="Remove">✕</button></td></tr>`).join("");
+    return `<div class="row between"><div><h2>Deliver · ${esc(o.no)}</h2><p class="small muted">Delivery for ${fmtD(o.deliverOn)}. Check each item: tick <b>Same as ordered</b> if it tallies, otherwise enter the quantity you actually sent. Then key in the <b>total amount</b> for that line — the unit price is worked out for you.</p></div><button class="btn ghost" data-act="vDelBack" aria-label="Back">✕</button></div>
+      <div class="tw"><table class="t"><thead><tr><th>Item</th><th>Delivered</th><th>Total amount (RM)</th><th>Unit price</th></tr></thead><tbody>${rows}${ex}</tbody>
+      <tfoot><tr><td colspan="2" class="r"><b>Total</b></td><td><b id="vTot">${RM(delTotal())}</b></td><td></td></tr></tfoot></table></div>
       <div><button class="btn sm ghost" data-act="vAddExtra">+ Item not in the order (substitute / extra)</button></div>
-      <div id="vChanged">${ch ? `<div class="banner bad"><div><b class="t">Different from the order</b><span class="small">Upload the receipt / invoice so Dapur Rajawali can check the change.</span></div></div>` : `<div class="banner ok"><div><b class="t">Matches the order</b><span class="small">Receipt is optional, but please upload it if you have one.</span></div></div>`}</div>
-      <label class="fld full"><span>Receipt / invoice ${ch ? '<b class="req">*</b>' : "(optional)"}</span><input type="file" id="vRcptFile" accept="image/*,application/pdf"></label>
-      ${d.receipt ? `<div class="row" style="gap:8px"><span class="chip ok">Uploaded: ${esc(d.receipt.name || "receipt")}</span><button class="btn sm ghost" data-act="viewFile" data-id="${esc(d.receipt.id)}" data-name="Receipt" data-type="${esc(d.receipt.type || "")}">View</button></div>` : ""}
-      ${V.uploading ? `<div class="small muted">Uploading…</div>` : ""}
-      <label class="fld full"><span>Note ${ch ? "(why it's different)" : "(optional)"}</span><input data-vn="1" value="${esc(d.note)}" placeholder="e.g. cili padi out of stock, sent cili merah instead"></label>
-      <div class="row between"><b>Total <span id="vTot">${RM(delTotal())}</span></b><span class="small muted">Ordered estimate ${RM(o.estTotal)}</span></div>
-      <div class="row"><button class="btn gold" data-act="vDelSave" ${V.busy || V.uploading ? "disabled" : ""}>Submit delivery</button><button class="btn ghost" data-act="vDelBack">Back</button></div>`;
+      ${ch ? `<div class="banner bad"><div><b class="t">Different from the order</b><span class="small">Write why below — Dapur Rajawali will see the rows in red.</span></div></div>` : `<div class="banner ok"><div><b class="t">Tallies with the order</b><span class="small">All quantities are the same as ordered.</span></div></div>`}
+      <label class="fld full"><span>Note ${ch ? '(why it\'s different) <b class="req">*</b>' : "(optional)"}</span><input data-vn="1" value="${esc(d.note)}" placeholder="e.g. cili padi short 1kg, sent cili merah instead"></label>
+      <div class="card" style="background:var(--sunk);gap:8px">
+        <div class="fld full"><span>📦 Delivery photos — items delivered <b class="req">*</b></span><input type="file" id="vPhotoFiles" accept="image/*" capture="environment" multiple><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${thumbs(d.photos, "Delivery photo") || '<span class="tiny muted">Add at least one photo of the goods at the kitchen.</span>'}</div></div>
+        <div class="fld full"><span>🧾 Receipt / invoice photos <b class="req">*</b></span><input type="file" id="vRcptFiles" accept="image/*,application/pdf" multiple><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${thumbs(d.receipts, "Receipt") || '<span class="tiny muted">Add the receipt or invoice — more than one photo is fine.</span>'}</div></div>
+        ${V.uploading ? `<div class="small muted">Uploading ${V.uploading}…</div>` : ""}</div>
+      <div class="row"><button class="btn gold" data-act="vDelSave" ${V.busy || V.uploading ? "disabled" : ""}>✓ Deliver</button><button class="btn ghost" data-act="vDelBack">Back</button></div>`;
   }
-  function liveUpdate() { const t = document.getElementById("vTot"); if (t) t.textContent = RM(delTotal()); }
+  function liveUpdate(kind, i) { const t = document.getElementById("vTot"); if (t) t.textContent = RM(delTotal());
+    if (kind === "vd") { const l = V.del.lines[i]; const c = document.getElementById("vUp" + i); if (c) c.innerHTML = priceHint(l.id, l.unit, lineQty(l), l.amount); }
+    if (kind === "vx") { const l = V.del.extra[i]; const c = document.getElementById("vUx" + i); if (c) { const up = unitPrice(+l.qty, l.amount); c.textContent = up ? `RM ${up.toFixed(2)} / ${l.unit || "unit"}` : ""; } } }
   document.addEventListener("input", (e) => { const t = e.target; if (!V.del || !t.dataset) return;
-    if (t.dataset.vd) { V.del.lines[+t.dataset.i][t.dataset.vd] = t.value; liveUpdate(); }
-    else if (t.dataset.vx) { V.del.extra[+t.dataset.i][t.dataset.vx] = t.value; liveUpdate(); }
+    if (t.dataset.vd && t.dataset.vd !== "same") { V.del.lines[+t.dataset.i][t.dataset.vd] = t.value; liveUpdate("vd", +t.dataset.i); }
+    else if (t.dataset.vx) { V.del.extra[+t.dataset.i][t.dataset.vx] = t.value; liveUpdate("vx", +t.dataset.i); }
     else if (t.dataset.vn) V.del.note = t.value; });
+  async function uploadMany(files, kind) { const list = kind === "photo" ? V.del.photos : V.del.receipts; let n = 0;
+    for (const f of files) { if (f.size > 20 * 1024 * 1024) { toast(`${f.name} is too big (max 20 MB).`); continue; } V.uploading = `${kind === "photo" ? "photo" : "receipt"} ${++n} of ${files.length}`; drawModal();
+      try { const up = await assets.upload(f); list.push({ id: up.id, name: f.name, type: up.contentType, size: up.sizeBytes, at: nowIso() }); } catch (_) { toast(`Couldn't upload ${f.name}.`); } }
+    V.uploading = false; drawModal(); }
   document.addEventListener("change", async (e) => { const t = e.target; if (!V.del || !t.dataset) return;
-    if (t.dataset.vd || t.dataset.vx) { drawModal(); return; }
-    if (t.id === "vRcptFile" && t.files && t.files[0]) { const f = t.files[0]; if (f.size > 10 * 1024 * 1024) return toast("File is too big (max 10 MB).");
-      V.uploading = true; drawModal(); try { const up = await assets.upload(f); V.del.receipt = { id: up.id, name: f.name, type: up.contentType, size: up.sizeBytes, at: nowIso() }; toast("Receipt uploaded"); } catch (_) { toast("Couldn't upload. Try a smaller file or a photo."); } V.uploading = false; drawModal(); } });
-  act("vAddExtra", () => { V.del.extra.push({ id: "x" + Date.now().toString(36), name: "", qty: "", unit: "", price: "" }); drawModal(); });
+    if (t.dataset.vd === "same") { const l = V.del.lines[+t.dataset.i]; l.same = t.checked; if (!t.checked) l.qty = l.oq; setTimeout(drawModal, 0); return; }
+    if (t.dataset.vd === "qty" || t.dataset.vx) { setTimeout(drawModal, 0); return; }
+    if (t.id === "vPhotoFiles" && t.files && t.files.length) return uploadMany([...t.files], "photo");
+    if (t.id === "vRcptFiles" && t.files && t.files.length) return uploadMany([...t.files], "receipt"); });
+  act("vDelFile", (el) => { (el.dataset.kind === "Receipt" ? V.del.receipts : V.del.photos).splice(+el.dataset.i, 1); drawModal(); });
+  act("vAddExtra", () => { V.del.extra.push({ id: "x" + Date.now().toString(36), name: "", qty: "", unit: "", amount: "" }); drawModal(); });
   act("vDelExtra", (el) => { V.del.extra.splice(+el.dataset.i, 1); drawModal(); });
   act("vDelBack", () => { V.del = null; drawModal(); });
   act("vDelSave", async () => { const o = V.orders[V.open]; const d = V.del; const lines = delLines(); const ch = delChanged();
-    if (!lines.length) return toast("Enter at least one item you supplied.");
-    if (lines.some((l) => l.price <= 0)) return toast("Enter the price for every item you supplied.");
-    if (ch && !d.receipt) return toast("What you supplied is different from the order. Upload the receipt first.");
-    if (ch && !String(d.note || "").trim()) return toast("Write a short note on why it's different.");
-    const supply = { lines, total: r2(lines.reduce((n, l) => n + l.qty * l.price, 0)), changed: ch, receipt: d.receipt || null, note: String(d.note || "").trim(), at: nowIso() };
+    if (!lines.length) return toast("Nothing delivered? Tick Same as ordered or enter the quantity.");
+    const noAmt = lines.find((l) => !(l.amount > 0)); if (noAmt) return toast(`Key in the total amount for ${noAmt.name}.`);
+    if (ch && !String(d.note || "").trim()) return toast("Write a short note on why it's different from the order.");
+    if (!d.photos.length) return toast("Add at least one delivery photo of the items.");
+    if (!d.receipts.length) return toast("Add the receipt / invoice photo.");
+    const supply = { lines, total: delTotal(), changed: ch, photos: d.photos, receipts: d.receipts, receipt: d.receipts[0], note: String(d.note || "").trim(), at: nowIso() };
     V.busy = true; drawModal();
-    try { const again = !!o.supply; await poUpdate(o, { status: "delivered", supply }, again ? "Updated delivery record" : ch ? "Recorded delivery (changed from order)" : "Recorded delivery", supply.note); notify(o.id, "delivered"); V.del = null; toast("Delivery recorded. Dapur Rajawali has been notified."); }
+    try { const again = !!o.supply; await poUpdate(o, { status: "delivered", supply }, again ? "Updated delivery record" : ch ? "Delivered (different from order)" : "Delivered", supply.note);
+      // keep the vendor's own price list in step with what was charged
+      try { const items = {}; const now = nowIso(); Object.entries(V.prices).forEach(([id, p]) => { if (p.price > 0) items[id] = { price: r2(p.savedPrice || p.price), avail: p.avail !== false, at: p.at || now, prev: p.prev || null }; });
+        lines.forEach((l) => { if (!V.items.some((i) => i.id === l.id) || !(l.price > 0)) return; const cur = items[l.id]; const changed = cur && Math.abs(cur.price - l.price) >= 0.005;
+          items[l.id] = { price: l.price, avail: true, at: now, prev: changed ? { price: cur.price, at: cur.at } : cur ? cur.prev || null : null }; });
+        await db.doc(`vend/${ME.app_uid}/prices`).set({ items, updatedAt: now }); Object.entries(items).forEach(([id, x]) => (V.prices[id] = { ...x, savedPrice: x.price })); } catch (_) {}
+      notify(o.id, "delivered"); V.del = null; toast("Delivered. Dapur Rajawali has been notified."); }
     catch (e) { toast(vErr(e)); } finally { V.busy = false; drawModal(); vRender(); } });
 
   /* ---------------- price list ---------------- */
