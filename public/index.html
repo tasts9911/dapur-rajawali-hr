@@ -222,6 +222,10 @@ input.cell.none,select.cell.none{color:var(--muted)} input.cell:focus{border-col
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>/* backup copy of the sign-in library if the first site is blocked or slow on this network */
+if(!window.supabase)document.write('<script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"><\/script>');</script>
+<script>/* if the app hasn't started after 20 s, say so instead of "Loading…" forever */
+setTimeout(function(){var v=document.getElementById("view");if(v&&/Loading Dapur Rajawali HR/.test(v.textContent)&&!document.getElementById("gate"))v.innerHTML='<div class="card" style="max-width:460px;margin:40px auto;text-align:center"><h2>Taking too long</h2><p class="small muted">The page could not finish loading. Check your internet connection, then reload. If you opened the link from WhatsApp, Instagram or Facebook, open it in Chrome or Safari instead.</p><button class="btn gold" onclick="location.reload()">Reload</button></div>'},20000);</script>
 <script src="/config.js"></script>
 <script src="/shim.js"></script>
 <script>

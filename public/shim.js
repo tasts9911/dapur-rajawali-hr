@@ -17,7 +17,9 @@
   const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
 
   if (!CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY || !window.supabase) {
-    document.addEventListener("DOMContentLoaded", () => showGate(`<h2>Not configured yet</h2><p class="small muted">Add the Supabase URL and anon key to config.js.</p>`));
+    const msg = !window.supabase ? "The sign-in service could not be loaded on this network. Check your internet connection and reload. If it keeps happening, try Wi-Fi or another browser." : "Add the Supabase URL and anon key to config.js.";
+    const draw = () => { const v = document.getElementById("view"); if (v) v.innerHTML = `<div class="card" style="max-width:460px;margin:40px auto;text-align:center"><h2>Can't load</h2><p class="small muted">${msg}</p><button class="btn gold" onclick="location.reload()">Reload</button></div>`; };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", draw); else draw();
     return;
   }
   const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {
@@ -241,14 +243,22 @@
   async function signOut() { await sb.auth.signOut(); location.href = location.origin + location.pathname; }
   window.__drSignOut = signOut;
 
+  // Google does not allow signing in inside apps' built-in browsers (WhatsApp, Instagram, Facebook, TikTok…)
+  const inApp = () => /FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|TikTok|musical_ly|MicroMessenger|Telegram|Snapchat|; wv\)/i.test(navigator.userAgent || "");
+  function inAppBox() {
+    const url = location.origin + location.pathname, android = /Android/i.test(navigator.userAgent);
+    return `<div class="banner bad"><div><b class="t">Open this page in ${android ? "Chrome" : "Safari"}</b><span class="small">You opened the link inside another app (e.g. WhatsApp or Instagram). Google sign-in doesn't work there. ${android ? "Tap the button below, or tap ⋮ (top right) → <b>Open in Chrome</b>." : "Tap ••• or the share icon → <b>Open in Safari</b>, or copy the link and paste it in Safari."}</span></div></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${android ? `<a class="btn gold" href="intent://${location.host}${location.pathname}#Intent;scheme=https;package=com.android.chrome;end">Open in Chrome</a>` : ""}<button class="btn" id="gCopy">Copy link</button></div>`;
+  }
   function loginScreen(msg) {
-    const g = showGate(`<h2>Sign in</h2>
+    const g = showGate(`<h2>Sign in</h2>${inApp() ? inAppBox() : ""}
       <p class="small muted">Use your Google account (Gmail). New here? Sign in first, then fill in the short registration form. The owner approves every account before it can be used.</p>
       ${msg ? `<div class="banner bad"><div><span class="small">${esc(msg)}</span></div></div>` : ""}
       <button class="btn gold" id="gSignIn" style="display:flex;gap:10px;align-items:center;justify-content:center">
         <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
         Continue with Google</button>`);
     g.querySelector("#gSignIn").onclick = signIn;
+    const cp = g.querySelector("#gCopy"); if (cp) cp.onclick = async () => { const url = location.origin + location.pathname; try { await navigator.clipboard.writeText(url); gToast("Link copied — paste it in your browser."); } catch (_) { prompt("Copy this link:", url); } };
   }
 
   function registerScreen() {
