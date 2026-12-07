@@ -4,7 +4,13 @@
   "use strict";
   const r2 = (x) => Math.round((+x || 0) * 100) / 100;
   const nowIso = () => new Date().toISOString();
-  const CATN = { F: "Fresh & eggs", D: "Dry goods", S: "Spices & sauces", M: "Drinks", O: "Other" };
+  const CATN = { V: "Sayur & herba", B: "Buah", A: "Ayam, daging & telur", L: "Ikan & makanan laut", K: "Barang kering", R: "Rempah, sos & perasa", S: "Susu, santan & sejuk beku", M: "Minuman & ais", P: "Pembungkusan & pakai buang", G: "Gas memasak", C: "Bahan pencuci", O: "Lain-lain", F: "Fresh & eggs", D: "Dry goods" };
+  const VD = () => window.__drVend || { SUPPLY_CATS: [], PAY_TERMS: [], VTYPE: {}, catName: (k) => k, termName: (t) => t || "COD" };
+  const mmm = (d) => (d ? new Date(d.slice(0, 10) + "T00:00").toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "");
+  const payable = (o) => ["delivered", "received", "issue"].includes(o.status);
+  const isPaid = (o) => o.payment && o.payment.status === "paid";
+  const dueOf = (o) => { const t = o.terms || (V.prof && V.prof.terms) || "COD"; return addDays(o.deliverOn, t === "COD" ? 0 : +t || 0); };
+  function payChip(o) { if (!payable(o)) return ""; if (isPaid(o)) return `<span class="chip ok">Paid ${fmtD(o.payment.date)}</span>`; const due = dueOf(o); return due < todayStr() ? `<span class="chip bad">Payment overdue · due ${fmtD(due)}</span>` : `<span class="chip warn">Unpaid · due ${fmtD(due)}</span>`; }
   const ST = { sent: ["New — please accept", "warn"], accepted: ["Accepted — to deliver", "info"], delivered: ["Delivered — waiting for check", "gold"], received: ["Received by Dapur Rajawali", "ok"], issue: ["Problem reported", "bad"], cancelled: ["Cancelled", ""] };
   const stChip = (s) => `<span class="chip ${(ST[s] || ["", ""])[1]}">${(ST[s] || [s])[0]}</span>`;
   const V = { tab: "orders", orders: {}, items: [], prices: {}, prof: null, logs: null, open: null, del: null, seen: null, busy: false };
@@ -20,10 +26,11 @@
     const view = document.getElementById("view"); if (!view) return;
     const os = Object.values(V.orders); const newN = os.filter((o) => o.status === "sent").length; const issueN = os.filter((o) => o.status === "issue").length;
     const p = V.prof || {}; const name = p.bizName || ME.vendor && ME.vendor.bizName || ME.name || "Supplier";
-    const tabs = [["orders", "Orders", newN + issueN], ["prices", "My prices"], ["profile", "Business profile"], ["activity", "Activity"]];
+    const unpaidN = os.filter((o) => payable(o) && !isPaid(o)).length;
+    const tabs = [["orders", "Orders", newN + issueN], ["payments", "Payments", unpaidN], ["prices", "My prices"], ["profile", "Business profile"], ["activity", "Activity"]];
     view.innerHTML = `<div class="card"><div class="row between"><div><h2>${esc(name)}</h2><p class="small muted">Supplier portal · Dapur Rajawali. You see only orders sent to you.</p></div>${p.active === false ? '<span class="chip bad">Not active — the owner has paused your account</span>' : '<span class="chip ok">Active supplier</span>'}</div>
       <div class="row" style="gap:6px;flex-wrap:wrap">${tabs.map(([k, l, c]) => `<button class="btn sm ${V.tab === k ? "gold" : "ghost"}" data-act="vTab" data-k="${k}">${l}${c ? ` <b class="cnt" style="background:var(--bad,#c0392b);color:#fff;border-radius:999px;padding:0 6px">${c}</b>` : ""}</button>`).join("")}</div></div>
-      ${V.tab === "prices" ? pricesView() : V.tab === "profile" ? profileView() : V.tab === "activity" ? activityView() : ordersView()}`;
+      ${V.tab === "payments" ? paymentsView() : V.tab === "prices" ? pricesView() : V.tab === "profile" ? profileView() : V.tab === "activity" ? activityView() : ordersView()}`;
     if (modalRender) drawModal();
   }
   act("vTab", (el) => { V.tab = el.dataset.k; S.f = {}; vRender(); window.scrollTo(0, 0); });
@@ -38,7 +45,7 @@
     const done = os.filter((o) => ["received", "cancelled"].includes(o.status)).reverse().slice(0, 40);
     const card = (o) => `<button class="item" data-act="vOpen" data-id="${esc(o.id)}" style="text-align:left;width:100%"><div class="av" style="font-size:.75rem">${o.deliverOn === tm ? "ESOK" : o.deliverOn === t ? "HARI INI" : esc(fmtD(o.deliverOn).split(" ").slice(0, 2).join(" "))}</div>
       <div style="flex:1;min-width:0"><b>${esc(o.no)}</b><div class="small muted">Deliver ${fmtD(o.deliverOn)} · ${(o.lines || []).length} items · from ${esc(o.byName || "Dapur Rajawali")}</div></div>
-      <div style="text-align:right">${stChip(o.status)}<div class="small num">${RM(o.supply ? o.supply.total : o.estTotal)}</div></div></button>`;
+      <div style="text-align:right">${stChip(o.status)}${payChip(o)}<div class="small num">${RM(o.supply ? o.supply.total : o.estTotal)}</div></div></button>`;
     const tmList = todo.filter((o) => o.deliverOn === tm);
     return `${tmList.length ? `<div class="banner info"><div><b class="t">To deliver tomorrow (${fmtD(tm)}): ${tmList.length} order${tmList.length > 1 ? "s" : ""}</b><span class="small">${esc(tmList.map((o) => o.no).join(", "))}</span></div></div>` : ""}
       <div class="card"><h3>To do</h3><p class="small muted">Accept new orders, then after delivering, record what you actually supplied. If anything is different from the order (item, quantity or price), you must upload the receipt.</p><div class="list">${todo.map(card).join("") || `<div class="empty">Nothing to deliver right now.</div>`}</div></div>
@@ -61,6 +68,7 @@
       <tfoot><tr><td colspan="${sup ? 4 : 2}" class="r"><b>${sup ? "Your total" : "Estimated total"}</b></td><td class="r num"><b>${RM(sup ? sup.total : o.estTotal)}</b></td></tr></tfoot></table></div>
       ${o.note ? `<p class="small"><b>Note from Dapur Rajawali:</b> ${esc(o.note)}</p>` : ""}
       ${sup && sup.receipt ? `<button class="btn sm" data-act="viewFile" data-id="${esc(sup.receipt.id)}" data-name="Receipt ${esc(o.no)}" data-type="${esc(sup.receipt.type || "")}">View my receipt</button>` : ""}
+      ${payable(o) ? `<div class="card" style="background:var(--sunk);gap:6px"><div class="row between"><h3>Payment</h3>${payChip(o)}</div>${isPaid(o) ? `<p class="small">${RM(o.payment.amount)} paid on ${fmtD(o.payment.date)} by ${esc(o.payment.method || "")}${o.payment.ref ? ` · ref ${esc(o.payment.ref)}` : ""}</p><div><button class="btn sm" data-act="viewFile" data-id="${esc(o.payment.receipt.id)}" data-name="Payment receipt ${esc(o.no)}" data-type="${esc(o.payment.receipt.type || "")}">View payment receipt</button></div>` : `<p class="small muted">Payment terms ${esc(VD().termName(o.terms || (V.prof || {}).terms))}. You'll get an email with the receipt when Dapur Rajawali pays.</p>`}</div>` : ""}
       <div class="row" style="gap:8px;flex-wrap:wrap">
         ${st === "sent" ? `<button class="btn gold" data-act="vAccept">Accept order</button>` : ""}
         ${["sent", "accepted", "issue"].includes(st) ? `<button class="btn ${st === "sent" ? "" : "gold"}" data-act="vDeliver">${st === "issue" ? "Update delivery record" : "Record delivery"}</button>` : ""}
@@ -126,42 +134,72 @@
     catch (e) { toast(vErr(e)); } finally { V.busy = false; drawModal(); vRender(); } });
 
   /* ---------------- price list ---------------- */
+  function lastOwn(id) { let best = null; const p = V.prices[id];
+    if (p && p.prev && p.prev.price > 0) best = { price: p.prev.price, at: p.prev.at, src: "price list" };
+    if (p && p.savedPrice > 0 && p.at && (!best || p.at > best.at)) best = { price: p.savedPrice, at: p.at, src: "price list" };
+    Object.values(V.orders).forEach((o) => (o.supply ? o.supply.lines : []).forEach((l) => { if (l.id === id && l.price > 0 && (!best || o.deliverOn > best.at.slice(0, 10))) best = { price: l.price, at: o.deliverOn, src: "delivered" }; }));
+    return best; }
   function pricesView() {
     if (!V.items.length) return `<div class="loader">Loading items…</div>`;
-    const q = (S.f.f_vpQ || "").toLowerCase(); const groups = {};
-    V.items.filter((i) => !q || i.name.toLowerCase().includes(q)).forEach((i) => (groups[i.cat || "O"] = groups[i.cat || "O"] || []).push(i));
+    const q = (S.f.f_vpQ || "").toLowerCase(); const cf = S.f.f_vpC || ""; const groups = {};
+    V.items.filter((i) => (!q || i.name.toLowerCase().includes(q)) && (!cf || i.cat === cf)).forEach((i) => (groups[i.cat || "O"] = groups[i.cat || "O"] || []).push(i));
     const set = Object.values(V.prices).filter((p) => p.price > 0).length;
-    return `<div class="card"><div class="row between"><div><h3>My prices</h3><p class="small muted">Your price per unit for each item you supply. Dapur Rajawali sees these when ordering. ${set} item${set === 1 ? "" : "s"} priced.</p></div><button class="btn gold" data-act="vPriceSave" ${V.busy ? "disabled" : ""}>Save prices</button></div>
-      <div class="form">${inp("f_vpQ", "Search", "", { ph: "e.g. bawang" })}</div>
-      ${Object.entries(groups).map(([c, arr]) => `<h3 style="margin-top:6px">${esc(CATN[c] || c)}</h3><div class="tw"><table class="t"><thead><tr><th>Item</th><th>Unit</th><th>My price (RM / unit)</th><th>I supply this</th></tr></thead><tbody>
-        ${arr.sort((a, b) => a.name.localeCompare(b.name)).map((i) => { const p = V.prices[i.id] || {}; return `<tr><td>${esc(i.name)}${i.note ? `<div class="tiny muted">${esc(i.note)}</div>` : ""}</td><td>${esc(i.unit)}</td>
-          <td style="width:120px"><input type="number" min="0" step="0.01" data-vp="${esc(i.id)}" value="${p.price > 0 ? esc(p.price) : ""}" placeholder="—" style="width:100%"></td><td><input type="checkbox" data-va="${esc(i.id)}" ${p.avail !== false && p.price > 0 ? "checked" : ""}></td></tr>`; }).join("")}</tbody></table></div>`).join("")}
+    const mine = ((V.prof || {}).cats || []);
+    return `<div class="card"><div class="row between"><div><h3>My prices</h3><p class="small muted">Your price per unit for each item you supply. Dapur Rajawali sees these when ordering. ${set} item${set === 1 ? "" : "s"} priced. The small grey line shows your last price and when.</p></div><button class="btn gold" data-act="vPriceSave" ${V.busy ? "disabled" : ""}>Save prices</button></div>
+      <div class="form">${inp("f_vpQ", "Search", "", { ph: "e.g. bawang" })}${sel("f_vpC", "Group", [["", "All groups"], ...Object.entries(CATN).filter(([k]) => !"FD".includes(k) && V.items.some((i) => i.cat === k))], "", { attrs: "data-rerender" })}</div>
+      ${Object.entries(groups).sort((a, b) => (mine.includes(b[0]) ? 1 : 0) - (mine.includes(a[0]) ? 1 : 0)).map(([c, arr]) => `<h3 style="margin-top:6px">${esc(CATN[c] || c)}</h3><div class="tw"><table class="t"><thead><tr><th>Item</th><th>Unit</th><th>My price (RM / unit)</th><th>I supply this</th></tr></thead><tbody>
+        ${arr.sort((a, b) => a.name.localeCompare(b.name)).map((i) => { const p = V.prices[i.id] || {}; const lo = lastOwn(i.id); return `<tr><td>${esc(i.name)}${i.note ? `<div class="tiny muted">${esc(i.note)}</div>` : ""}</td><td>${esc(i.unit)}</td>
+          <td style="width:140px"><input type="number" min="0" step="0.01" data-vp="${esc(i.id)}" value="${p.price > 0 ? esc(p.price) : ""}" placeholder="—" style="width:100%">${lo ? `<div class="tiny muted">Last: RM ${(+lo.price).toFixed(2)} · ${mmm(lo.at)}</div>` : ""}</td><td><input type="checkbox" data-va="${esc(i.id)}" ${p.avail !== false && p.price > 0 ? "checked" : ""}></td></tr>`; }).join("")}</tbody></table></div>`).join("")}
       <div><button class="btn gold" data-act="vPriceSave" ${V.busy ? "disabled" : ""}>Save prices</button></div></div>`;
   }
   document.addEventListener("input", (e) => { const t = e.target; if (t.dataset && t.dataset.vp) { const p = (V.prices[t.dataset.vp] = V.prices[t.dataset.vp] || {}); p.price = t.value === "" ? 0 : +t.value; p._d = 1; }
     if (t.id === "f_vpQ") { clearTimeout(V._q); V._q = setTimeout(vRender, 300); } });
   document.addEventListener("change", (e) => { const t = e.target; if (t.dataset && t.dataset.va) { const p = (V.prices[t.dataset.va] = V.prices[t.dataset.va] || {}); p.avail = t.checked; p._d = 1; } });
-  act("vPriceSave", async () => { const items = {}; let n = 0;
-    for (const [id, p] of Object.entries(V.prices)) { if (!(+p.price > 0)) continue; items[id] = { price: r2(p.price), avail: p.avail !== false, at: p._d ? nowIso() : p.at || nowIso() }; n++; }
+  act("vPriceSave", async () => { const items = {}; let n = 0; const now = nowIso();
+    for (const [id, p] of Object.entries(V.prices)) { if (!(+p.price > 0)) continue; const changed = p.savedPrice > 0 && r2(p.savedPrice) !== r2(p.price);
+      items[id] = { price: r2(p.price), avail: p.avail !== false, at: changed || !(p.savedPrice > 0) ? now : p.at || now, prev: changed ? { price: r2(p.savedPrice), at: p.at || now } : p.prev || null }; n++; }
     V.busy = true; vRender();
-    try { await db.doc(`vend/${ME.app_uid}/prices`).set({ items, updatedAt: nowIso() }); Object.values(V.prices).forEach((p) => delete p._d); log("Updated price list", { detail: `${n} items priced` }); toast("Prices saved"); } catch (e) { toast(vErr(e)); } finally { V.busy = false; vRender(); } });
+    try { await db.doc(`vend/${ME.app_uid}/prices`).set({ items, updatedAt: now }); Object.entries(items).forEach(([id, x]) => (V.prices[id] = { ...x, savedPrice: x.price })); log("Updated price list", { detail: `${n} items priced` }); toast("Prices saved"); } catch (e) { toast(vErr(e)); } finally { V.busy = false; vRender(); } });
+
+  /* ---------------- payments ---------------- */
+  function paymentsView() {
+    if (!V.ready) return `<div class="loader">Loading…</div>`;
+    const all = Object.values(V.orders).filter(payable); const unpaid = all.filter((o) => !isPaid(o)).sort((a, b) => dueOf(a).localeCompare(dueOf(b))); const paid = all.filter(isPaid).sort((a, b) => (b.payment.date || "").localeCompare(a.payment.date || ""));
+    const sum = (l) => l.reduce((n, o) => n + (o.supply ? o.supply.total : 0), 0);
+    const row = (o) => `<tr><td><a href="#" data-act="vOpen" data-id="${esc(o.id)}"><b>${esc(o.no)}</b></a><div class="tiny muted">Delivered ${fmtD(o.deliverOn)}</div></td><td>${payChip(o)}</td><td class="r num">${RM(isPaid(o) ? o.payment.amount : o.supply ? o.supply.total : o.estTotal)}</td><td>${isPaid(o) ? `<button class="btn sm ghost" data-act="viewFile" data-id="${esc(o.payment.receipt.id)}" data-name="Payment receipt ${esc(o.no)}" data-type="${esc(o.payment.receipt.type || "")}">Receipt</button>` : ""}</td></tr>`;
+    return `<div class="card"><h3>Payments</h3><p class="small muted">Your payment terms: <b>${esc(VD().termName((V.prof || {}).terms))}</b>. When Dapur Rajawali pays, the receipt appears here and is emailed to you.</p>
+      <div class="grid3"><div class="stat"><span class="v num">${RM(sum(unpaid))}</span><span class="l">Waiting for payment (${unpaid.length})</span></div><div class="stat"><span class="v num">${unpaid.filter((o) => dueOf(o) < todayStr()).length}</span><span class="l">Overdue</span></div><div class="stat"><span class="v num">${RM(paid.reduce((n, o) => n + o.payment.amount, 0))}</span><span class="l">Paid to you</span></div></div>
+      <h3>Not paid yet</h3><div class="tw"><table class="t"><tbody>${unpaid.map(row).join("") || `<tr><td class="muted">Nothing outstanding.</td></tr>`}</tbody></table></div>
+      <h3>Paid</h3><div class="tw"><table class="t"><tbody>${paid.map(row).join("") || `<tr><td class="muted">No payments yet.</td></tr>`}</tbody></table></div></div>`;
+  }
 
   /* ---------------- profile ---------------- */
   function profileView() {
-    const p = V.prof || ME.vendor || {}; const co = p.type === "company";
-    return `<div class="card"><h3>Business profile</h3><p class="small muted">${co ? "Registered business (SSM)" : "Freelance supplier"} · approved by Dapur Rajawali. Your SSM / MyKad number can only be changed by the owner.</p>
+    const p = V.prof || ME.vendor || {}; const t = p.type === "company" ? "sdnbhd" : p.type; const co = t !== "freelance"; const exp = p.ssmExpiry, expd = exp && exp < todayStr();
+    const cats = S.f.vCats || p.cats || [];
+    return `<div class="card"><h3>Business profile</h3><p class="small muted">${esc(VD().VTYPE[t] || "")} · approved by Dapur Rajawali. Business name, SSM / MyKad number and payment terms can only be changed by the owner.</p>
+      ${expd ? `<div class="banner bad"><div><b class="t">Your SSM registration expired on ${fmtD(exp)}</b><span class="small">Renew it, then update the expiry date and upload the new certificate below.</span></div></div>` : ""}
       <div class="form"><label class="fld"><span>${co ? "Business name" : "Name"}</span><input value="${esc(p.bizName || p.name || "")}" disabled></label>
       <label class="fld"><span>${co ? "SSM registration no." : "MyKad no."}</span><input value="${esc(co ? p.ssm || "" : p.ic || "")}" disabled></label>
-      ${inp("f_vPhone", "Phone", p.phone || ME.phone || "")}${inp("f_vSup", "What you supply", p.supplies || "")}${inp("f_vAddr", "Address", p.address || "", { full: 1 })}${inp("f_vBank", "Bank", p.bank || "")}${inp("f_vAcc", "Account no.", p.account || "")}</div>
+      <label class="fld"><span>Payment terms</span><input value="${esc(VD().termName(p.terms))}" disabled></label>
+      ${t === "enterprise" ? inp("f_vExp", "SSM expiry date", p.ssmExpiry || "", { type: "date" }) : ""}
+      ${inp("f_vPhone", "Phone", p.phone || ME.phone || "")}${inp("f_vEmail", "Contact email (orders & payments)", p.email || ME.email || "", { type: "email" })}${inp("f_vAddr", "Business address", p.address || "", { full: 1 })}${inp("f_vBank", "Bank", p.bank || "")}${inp("f_vAcc", "Account no.", p.account || "")}
+      <div class="fld full"><span>What you supply</span><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${VD().SUPPLY_CATS.map(([k, l]) => `<label class="chip" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center;padding:6px 10px"><input type="checkbox" data-vcat="${k}" ${cats.includes(k) ? "checked" : ""} style="margin:0">${esc(l)}</label>`).join("")}</div></div>
+      <div class="fld full"><span>Bank QR / statement header</span><div class="row" style="gap:8px;align-items:center">${p.bankDoc ? `<a href="#" data-open-file="${esc(p.bankDoc.id)}">View current</a>` : '<span class="chip warn">Not uploaded</span>'}<input type="file" id="vQrFile" accept="image/*,application/pdf"></div></div></div>
       <div class="row"><button class="btn gold" data-act="vProfSave" ${V.busy ? "disabled" : ""}>Save</button></div></div>
-      ${co ? `<div class="card"><h3>SSM certificate</h3><p class="small muted">Upload your SSM registration certificate (Form 9 / Form D / e-Info). Photo or PDF.</p>${p.ssmCert ? `<div class="row" style="gap:8px"><span class="chip ok">Uploaded ${fmtD(p.ssmCert.at)}</span><button class="btn sm" data-act="viewFile" data-id="${esc(p.ssmCert.id)}" data-name="SSM certificate" data-type="${esc(p.ssmCert.type || "")}">View</button></div>` : `<span class="chip warn">Not uploaded yet</span>`}
+      ${co ? `<div class="card"><h3>SSM certificate</h3><p class="small muted">Upload your SSM registration certificate (e-Info / Form D / Form 9). Photo or PDF.</p>${p.ssmCert ? `<div class="row" style="gap:8px"><span class="chip ok">Uploaded ${fmtD(p.ssmCert.at)}</span><button class="btn sm" data-act="viewFile" data-id="${esc(p.ssmCert.id)}" data-name="SSM certificate" data-type="${esc(p.ssmCert.type || "")}">View</button></div>` : `<span class="chip warn">Not uploaded yet</span>`}
         <label class="fld full"><span>${p.ssmCert ? "Replace" : "Upload"} certificate</span><input type="file" id="vSsmFile" accept="image/*,application/pdf"></label></div>` : ""}`;
   }
-  act("vProfSave", async () => { const patch = { phone: String(S.f.f_vPhone ?? (V.prof || {}).phone ?? "").trim(), supplies: String(S.f.f_vSup ?? (V.prof || {}).supplies ?? "").trim(), address: String(S.f.f_vAddr ?? (V.prof || {}).address ?? "").trim(), bank: String(S.f.f_vBank ?? (V.prof || {}).bank ?? "").trim(), account: String(S.f.f_vAcc ?? (V.prof || {}).account ?? "").trim() };
-    if (!patch.supplies) return toast("Tell us what you supply."); V.busy = true; vRender();
-    try { await db.doc("vend/" + ME.app_uid).update(patch); Object.assign(V.prof, patch); log("Updated business profile"); toast("Saved"); } catch (e) { toast(vErr(e)); } finally { V.busy = false; vRender(); } });
-  document.addEventListener("change", async (e) => { const t = e.target; if (t.id !== "vSsmFile" || !t.files || !t.files[0]) return; const f = t.files[0]; if (f.size > 10 * 1024 * 1024) return toast("File is too big (max 10 MB).");
-    try { const up = await assets.upload(f); const cert = { id: up.id, name: f.name, type: up.contentType, at: nowIso() }; await db.doc("vend/" + ME.app_uid).update({ ssmCert: cert }); V.prof.ssmCert = cert; log("Uploaded SSM certificate"); toast("SSM certificate uploaded"); } catch (_) { toast("Couldn't upload. Try a smaller file or a photo."); } vRender(); });
+  document.addEventListener("change", (e) => { const t = e.target; if (t.dataset && t.dataset.vcat) { const cur = new Set(S.f.vCats || (V.prof || {}).cats || []); t.checked ? cur.add(t.dataset.vcat) : cur.delete(t.dataset.vcat); S.f.vCats = [...cur]; } });
+  act("vProfSave", async () => { const P = V.prof || {}; const g = (k, d) => String(S.f[k] ?? d ?? "").trim();
+    const cats = S.f.vCats || P.cats || []; const patch = { phone: g("f_vPhone", P.phone), email: g("f_vEmail", P.email).toLowerCase(), address: g("f_vAddr", P.address), bank: g("f_vBank", P.bank), account: g("f_vAcc", P.account), cats, supplies: cats.map(VD().catName).join(", ") };
+    if (P.type === "enterprise") patch.ssmExpiry = g("f_vExp", P.ssmExpiry);
+    if (!cats.length) return toast("Choose at least one thing you supply."); if (!patch.address) return toast("Enter your business address."); if (patch.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(patch.email)) return toast("Check the contact email.");
+    V.busy = true; vRender();
+    try { await db.doc("vend/" + ME.app_uid).update(patch); Object.assign(V.prof, patch); delete S.f.vCats; log("Updated business profile"); toast("Saved"); } catch (e) { toast(vErr(e)); } finally { V.busy = false; vRender(); } });
+  document.addEventListener("change", async (e) => { const t = e.target; if (!["vSsmFile", "vQrFile"].includes(t.id) || !t.files || !t.files[0]) return; const f = t.files[0]; if (f.size > 10 * 1024 * 1024) return toast("File is too big (max 10 MB).");
+    const isQr = t.id === "vQrFile";
+    try { const up = await assets.upload(f); const doc = { id: up.id, name: f.name, type: up.contentType, at: nowIso() }; await db.doc("vend/" + ME.app_uid).update(isQr ? { bankDoc: doc } : { ssmCert: doc }); V.prof[isQr ? "bankDoc" : "ssmCert"] = doc; log(isQr ? "Uploaded bank QR / header" : "Uploaded SSM certificate"); toast(isQr ? "Bank QR uploaded" : "SSM certificate uploaded"); } catch (_) { toast("Couldn't upload. Try a smaller file or a photo."); } vRender(); });
 
   /* ---------------- activity ---------------- */
   async function loadLogs() { if (V.logs) return; V.logs = []; const { data } = await sb.from("docs").select("data").eq("parent", "log").order("updated_at", { ascending: false }).limit(100); V.logs = (data || []).map((r) => r.data); vRender(); }
@@ -178,8 +216,8 @@
       const newIds = Object.keys(o).filter((id) => o[id].status === "sent");
       if (V.seen) { const fresh = newIds.filter((id) => !V.seen.has(id)); if (fresh.length) toast(`New order: ${fresh.map((id) => o[id].no).join(", ")}`); }
       V.seen = new Set(newIds); V.orders = o; V.ready = true; softRender(); }, (e) => console.error(e));
-    db.doc("cat/items").onSnapshot((s) => { const d = s.exists ? s.data() : {}; V.items = (d.items || []).map((r) => (Array.isArray(r) ? { id: r[0], name: r[1], unit: r[2], note: r[5], cat: r[6] } : r)); softRender(); }, (e) => console.error(e));
-    db.doc(`vend/${ME.app_uid}/prices`).onSnapshot((s) => { if (Object.values(V.prices).some((p) => p._d)) return; const it = (s.exists && s.data().items) || {}; V.prices = JSON.parse(JSON.stringify(it)); softRender(); }, (e) => console.error(e));
+    db.doc("cat/items").onSnapshot((s) => { const d = s.exists ? s.data() : {}; V.items = (d.items || []).map((r) => (Array.isArray(r) ? { id: r[0], name: r[1], unit: r[2], note: r[5], cat: r[6] || "O" } : r)); softRender(); }, (e) => console.error(e));
+    db.doc(`vend/${ME.app_uid}/prices`).onSnapshot((s) => { if (Object.values(V.prices).some((p) => p._d)) return; const it = (s.exists && s.data().items) || {}; V.prices = JSON.parse(JSON.stringify(it)); Object.values(V.prices).forEach((p) => (p.savedPrice = p.price)); softRender(); }, (e) => console.error(e));
     db.doc(`vend/${ME.app_uid}`).onSnapshot((s) => { V.prof = s.exists ? s.data() : Object.assign({}, ME.vendor || {}, { name: ME.name }); softRender(); }, (e) => console.error(e));
     setInterval(() => { if (!document.hidden) db.collection("po").get().then((q) => { const o = {}; q.docs.forEach((d) => (o[d.id] = { id: d.id, ...d.data() })); V.orders = o; softRender(); }).catch(() => {}); }, 60000);
     vRender();

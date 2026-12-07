@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
       await tx.sendMail({
         from, to,
         subject: `New registration: ${me.name || me.email} (${roleName})`,
-        text: `${me.name || ""} <${me.email}> registered on Dapur Rajawali HR as ${roleName}.\nPhone: ${me.phone || "-"}\nNote: ${me.note || "-"}${me.vendor ? `\nBusiness: ${me.vendor.bizName || "-"} · ${me.vendor.type === "company" ? "SSM " + (me.vendor.ssm || "-") : "Freelance"}\nSupplies: ${me.vendor.supplies || "-"}` : ""}\n\nApprove or reject: ${SITE}/?users=1`,
+        text: `${me.name || ""} <${me.email}> registered on Dapur Rajawali HR as ${roleName}.\nPhone: ${me.phone || "-"}\nNote: ${me.note || "-"}${me.vendor ? `\nBusiness: ${me.vendor.bizName || "-"} · ${me.vendor.type === "freelance" ? "Freelance" : (me.vendor.type === "enterprise" ? "Enterprise" : "Sdn Bhd") + " · SSM " + (me.vendor.ssm || "-") + (me.vendor.ssmExpiry ? " (expires " + me.vendor.ssmExpiry + ")" : "")}\nSupplies: ${me.vendor.supplies || "-"}\nPayment terms: ${me.vendor.terms === "COD" ? "COD" : (me.vendor.terms || "-") + " days"}` : ""}\n\nApprove or reject: ${SITE}${me.requested_role === "vendor" ? " (Vendors tab)" : "/?users=1"}`,
       });
       await svc.from("members").update({ notified_at: new Date().toISOString() }).eq("id", me.id);
       return json({ ok: true });
@@ -79,9 +79,25 @@ Deno.serve(async (req) => {
         text = ev === "accepted"
           ? `${po.vendorName} accepted order ${po.no} for delivery on ${fmt(po.deliverOn)}.\n\n${SITE}`
           : `${po.vendorName} recorded the delivery for ${po.no} (${fmt(po.deliverOn)}).\n${sup.changed ? "\nWhat was supplied is DIFFERENT from the order. Please check the receipt.\n" : ""}\nSupplied:\n${sl}\nTotal: ${rm(sup.total)} (ordered estimate ${rm(po.estTotal)})${sup.note ? "\nVendor note: " + sup.note : ""}\n\nCheck and confirm: ${SITE}`;
-      } else if (isOrderer && ["new", "cancelled", "issue", "received"].includes(ev)) {
+      } else if (isOrderer && ["new", "cancelled", "issue", "received", "paid"].includes(ev)) {
+        if (ev === "paid" && !["admin", "super"].includes(me.role)) return json({ error: "Not allowed" }, 403);
         const { data: v } = await svc.from("members").select("email").eq("app_uid", po.vendor).maybeSingle();
-        to = list([v && v.email]);
+        const { data: vp } = await svc.from("docs").select("data").eq("path", "vend/" + po.vendor).maybeSingle();
+        to = list([(vp && vp.data && vp.data.email) || (v && v.email)]);
+        if (ev === "paid") {
+          const pay = po.payment || {};
+          subject = `Bayaran diterima / Payment made: ${po.no} — ${rm(pay.amount)}`;
+          text = `Assalamualaikum ${po.vendorName},\n\nDapur Rajawali telah membuat bayaran untuk pesanan ${po.no}.\nDapur Rajawali has paid for order ${po.no} (delivered ${fmt(po.deliverOn)}).\n\nAmount: ${rm(pay.amount)}\nDate: ${fmt(pay.date)}\nMethod: ${pay.method || "-"}${pay.ref ? "\nReference: " + pay.ref : ""}\n\nThe payment receipt is attached and is also in your supplier portal: ${SITE}\n\nDapur Rajawali`;
+          const att: { filename: string; content: string; encoding: string; contentType: string }[] = [];
+          if (pay.receipt && pay.receipt.id) {
+            const { data: blob } = await svc.storage.from("files").download(pay.receipt.id);
+            if (blob) { const b = new Uint8Array(await blob.arrayBuffer()); let bin = ""; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+              att.push({ filename: pay.receipt.name || "payment-receipt", content: btoa(bin), encoding: "base64", contentType: pay.receipt.type || blob.type || "application/octet-stream" }); }
+          }
+          if (!to.length) return json({ ok: true, skipped: true });
+          const info = await tx.sendMail({ from, to, cc: FROM, subject, text, attachments: att });
+          return json({ id: info.messageId });
+        }
         const r = po.receive || {}, c = po.cancelled || {};
         subject = ev === "new" ? `Pesanan baru / New order ${po.no} — hantar ${fmt(po.deliverOn)}` : ev === "cancelled" ? `Pesanan dibatalkan / Order cancelled: ${po.no}` : ev === "issue" ? `Masalah penghantaran / Delivery problem: ${po.no}` : `Diterima / Received: ${po.no}`;
         text = ev === "new"
@@ -107,7 +123,9 @@ Deno.serve(async (req) => {
       const info = await tx.sendMail({
         from, to: t.email, cc: FROM,
         subject: ok ? "Akaun diluluskan / Account approved — Dapur Rajawali HR" : "Pendaftaran tidak diluluskan / Registration not approved — Dapur Rajawali HR",
-        text: ok
+        text: ok && t.role === "vendor"
+          ? `Assalamualaikum ${t.name || ""},\n\nPendaftaran pembekal anda${t.vendor && t.vendor.bizName ? " (" + t.vendor.bizName + ")" : ""} telah diluluskan.\nYour supplier registration with Dapur Rajawali has been approved.\n\nSign in to the supplier portal to set your prices, receive orders and see payments: ${SITE}\nOrders and payment notices will be emailed to ${(t.vendor && t.vendor.email) || t.email}.\n\nDapur Rajawali`
+          : ok
           ? `Assalamualaikum ${t.name || ""},\n\nAkaun anda telah diluluskan sebagai ${roleName}.\nYour account has been approved as ${roleName}.\n\nLog masuk / Sign in: ${SITE}\n\nDapur Rajawali`
           : `Hi ${t.name || ""},\n\nYour registration for Dapur Rajawali HR was not approved.${t.admin_note ? "\nNote: " + t.admin_note : ""}\n\nDapur Rajawali`,
       });

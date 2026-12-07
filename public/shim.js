@@ -5,6 +5,11 @@
 (function () {
   "use strict";
   const CFG = window.DR_CONFIG || {};
+  const SUPPLY_CATS = [["V", "Sayur & herba (vegetables)"], ["B", "Buah (fruit)"], ["A", "Ayam, daging & telur"], ["L", "Ikan & makanan laut"], ["K", "Barang kering (beras, tepung, gula, mi)"], ["R", "Rempah, sos & perasa"], ["S", "Susu, santan & sejuk beku"], ["M", "Minuman & ais"], ["P", "Pembungkusan & pakai buang"], ["G", "Gas memasak (LPG)"], ["C", "Bahan pencuci & kebersihan"]];
+  const PAY_TERMS = [["COD", "COD (cash on delivery)"], ["15", "15 days"], ["30", "30 days"], ["45", "45 days"], ["90", "90 days"]];
+  const VTYPE = { enterprise: "Enterprise (SSM)", sdnbhd: "Sdn Bhd (SSM)", company: "Registered business (SSM)", freelance: "Freelance" };
+  const catName = (k) => (SUPPLY_CATS.find((x) => x[0] === k) || [k, k])[1];
+  window.__drVend = { SUPPLY_CATS, PAY_TERMS, VTYPE, catName, termName: (t) => (PAY_TERMS.find((x) => x[0] === String(t)) || [t, t || "COD"])[1] };
   const ROLE_NAME = { staff: "Staff", head: "Department Head", admin: "Admin", super: "Super Admin", vendor: "Vendor / Supplier" };
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const clone = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
@@ -255,22 +260,33 @@
         <label class="fld full"><span>Register as <b class="req">*</b></span><select id="rgRole">
           <option value="">Choose…</option><option value="staff">Staff</option><option value="head">Department Head</option><option value="admin">Admin (office / management)</option><option value="vendor">Vendor / Supplier</option></select></label>
         <div id="rgVendor" class="full" style="display:none;grid-column:1/-1"><div class="form">
-          <label class="fld full"><span>Business type <b class="req">*</b></span><select id="vType"><option value="company">Registered business (SSM)</option><option value="freelance">Freelance / individual</option></select></label>
+          <label class="fld full"><span>Business type <b class="req">*</b></span><select id="vType"><option value="enterprise">Enterprise (sole proprietor / partnership, SSM)</option><option value="sdnbhd">Sdn Bhd (company, SSM)</option><option value="freelance">Freelance / individual (no SSM)</option></select></label>
           <label class="fld full vco"><span>Business name (as registered with SSM) <b class="req">*</b></span><input id="vBiz" style="text-transform:uppercase"></label>
-          <label class="fld full vco"><span>SSM registration no. <b class="req">*</b></span><input id="vSsm" placeholder="e.g. 202601234567 or AS0522733-H"></label>
+          <label class="fld vco"><span>SSM registration no. <b class="req">*</b></span><input id="vSsm" placeholder="e.g. 202601234567 or AS0522733-H"></label>
+          <label class="fld ven"><span>SSM expiry date <b class="req">*</b></span><input id="vExp" type="date"></label>
           <label class="fld full vfr" style="display:none"><span>MyKad no. <b class="req">*</b></span><input id="vIc" inputmode="numeric" placeholder="e.g. 900101-11-1234"></label>
-          <label class="fld full"><span>What do you supply? <b class="req">*</b></span><input id="vSup" placeholder="e.g. vegetables, chicken, dry goods, ice"></label>
-          <label class="fld full"><span>Business / pickup address</span><input id="vAddr"></label>
-          <label class="fld"><span>Bank</span><input id="vBank" placeholder="e.g. Maybank"></label>
-          <label class="fld"><span>Account no.</span><input id="vAcc" inputmode="numeric"></label>
-          <p class="tiny muted full">You'll upload your SSM certificate in the supplier portal after approval.</p></div></div>
+          <div class="fld full"><span>What do you supply? (choose all that apply) <b class="req">*</b></span><div id="vCats" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${SUPPLY_CATS.map(([k, l]) => `<label class="chip" style="cursor:pointer;display:inline-flex;gap:6px;align-items:center;padding:6px 10px"><input type="checkbox" value="${k}" style="margin:0">${esc(l)}</label>`).join("")}</div></div>
+          <label class="fld full"><span>Business address <b class="req">*</b></span><input id="vAddr" placeholder="No., street, town, postcode"></label>
+          <label class="fld"><span>Payment terms <b class="req">*</b></span><select id="vTerms">${PAY_TERMS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+          <label class="fld"><span>Contact email (optional)</span><input id="vEmail" type="email" placeholder="${esc(ME.email)}"></label>
+          <label class="fld"><span>Bank <b class="req">*</b></span><input id="vBank" placeholder="e.g. Maybank"></label>
+          <label class="fld"><span>Account no. <b class="req">*</b></span><input id="vAcc" inputmode="numeric"></label>
+          <label class="fld full"><span>Bank QR (DuitNow) or bank statement header <b class="req">*</b></span><input id="vQr" type="file" accept="image/*,application/pdf"><span class="tiny muted" id="vQrSt"></span></label>
+          <p class="tiny muted full">Orders and payment emails go to the contact email; if blank, to ${esc(ME.email)}. You'll upload your SSM certificate in the supplier portal after approval.</p></div></div>
         <label class="fld full"><span>Position or note for the owner (optional)</span><input id="rgNote" value="${esc(ME.note || "")}" placeholder="e.g. Kitchen Helper, referred by Chef Ali"></label>
       </div>
       <div class="row" style="justify-content:space-between"><button class="btn ghost" id="rgOut">Sign out</button><button class="btn gold" id="rgSend">Send for approval</button></div>`);
     if (ME.requested_role) g.querySelector("#rgRole").value = ME.requested_role;
-    const vd = ME.vendor || {}, $g = (q) => g.querySelector(q);
-    $g("#vType").value = vd.type || "company"; $g("#vBiz").value = vd.bizName || ""; $g("#vSsm").value = vd.ssm || ""; $g("#vIc").value = vd.ic || ""; $g("#vSup").value = vd.supplies || ""; $g("#vAddr").value = vd.address || ""; $g("#vBank").value = vd.bank || ""; $g("#vAcc").value = vd.account || "";
-    const syncV = () => { const isV = $g("#rgRole").value === "vendor", co = $g("#vType").value === "company"; $g("#rgVendor").style.display = isV ? "" : "none"; g.querySelectorAll(".vco").forEach((x) => (x.style.display = co ? "" : "none")); g.querySelectorAll(".vfr").forEach((x) => (x.style.display = co ? "none" : "")); $g("#rgNote").closest("label").querySelector("span").textContent = isV ? "Note for the owner (optional)" : "Position or note for the owner (optional)"; };
+    const vd = ME.vendor || {}, $g = (q) => g.querySelector(q); let qrDoc = vd.bankDoc || null;
+    $g("#vType").value = vd.type === "company" ? "sdnbhd" : vd.type || "enterprise"; $g("#vBiz").value = vd.bizName || ""; $g("#vSsm").value = vd.ssm || ""; $g("#vExp").value = vd.ssmExpiry || ""; $g("#vIc").value = vd.ic || ""; $g("#vAddr").value = vd.address || ""; $g("#vBank").value = vd.bank || ""; $g("#vAcc").value = vd.account || ""; $g("#vTerms").value = vd.terms || "COD"; $g("#vEmail").value = vd.email || "";
+    g.querySelectorAll("#vCats input").forEach((c) => (c.checked = (vd.cats || []).includes(c.value)));
+    if (qrDoc) $g("#vQrSt").textContent = "Uploaded: " + (qrDoc.name || "file") + " (choose a file to replace)";
+    $g("#vQr").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 10 * 1024 * 1024) return gToast("File is too big (max 10 MB).");
+      $g("#vQrSt").textContent = "Uploading…"; const ext = ((f.name || "").match(/\.[A-Za-z0-9]{1,6}$/) || [""])[0].toLowerCase(); const id = `reg/${AUTH.id}/${crypto.randomUUID()}${ext}`;
+      const { error } = await sb.storage.from("files").upload(id, f, { contentType: f.type || "application/octet-stream" });
+      if (error) { $g("#vQrSt").textContent = ""; return gToast("Couldn't upload. Try a photo or a smaller file."); }
+      qrDoc = { id, name: f.name, type: f.type || "", at: new Date().toISOString() }; $g("#vQrSt").textContent = "Uploaded: " + f.name; };
+    const syncV = () => { const isV = $g("#rgRole").value === "vendor", t = $g("#vType").value, co = t !== "freelance"; $g("#rgVendor").style.display = isV ? "" : "none"; g.querySelectorAll(".vco").forEach((x) => (x.style.display = co ? "" : "none")); g.querySelectorAll(".ven").forEach((x) => (x.style.display = t === "enterprise" ? "" : "none")); g.querySelectorAll(".vfr").forEach((x) => (x.style.display = co ? "none" : "")); $g("#rgNote").closest("label").querySelector("span").textContent = isV ? "Note for the owner (optional)" : "Position or note for the owner (optional)"; };
     $g("#rgRole").onchange = syncV; $g("#vType").onchange = syncV; syncV();
     g.querySelector("#rgOut").onclick = signOut;
     g.querySelector("#rgSend").onclick = async (ev) => {
@@ -278,10 +294,19 @@
       if (!name || !phone || !role) return gToast("Fill in your name, phone and what you're registering as.");
       let vendor = null;
       if (role === "vendor") {
-        vendor = { type: $g("#vType").value, bizName: $g("#vBiz").value.trim().toUpperCase(), ssm: $g("#vSsm").value.trim().toUpperCase(), ic: $g("#vIc").value.trim(), supplies: $g("#vSup").value.trim(), address: $g("#vAddr").value.trim(), bank: $g("#vBank").value.trim(), account: $g("#vAcc").value.trim() };
-        if (vendor.type === "company" && (!vendor.bizName || !vendor.ssm)) return gToast("Enter the business name and SSM registration number.");
+        const cats = [...g.querySelectorAll("#vCats input:checked")].map((c) => c.value);
+        vendor = { type: $g("#vType").value, bizName: $g("#vBiz").value.trim().toUpperCase(), ssm: $g("#vSsm").value.trim().toUpperCase(), ssmExpiry: $g("#vExp").value, ic: $g("#vIc").value.trim(), cats, supplies: cats.map(catName).join(", "), address: $g("#vAddr").value.trim(), terms: $g("#vTerms").value, email: $g("#vEmail").value.trim().toLowerCase(), bank: $g("#vBank").value.trim(), account: $g("#vAcc").value.trim(), bankDoc: qrDoc };
+        if (vendor.type === "freelance") { vendor.bizName = vendor.bizName || name.toUpperCase(); vendor.ssm = ""; vendor.ssmExpiry = ""; } else vendor.ic = "";
+        if (vendor.type !== "enterprise") vendor.ssmExpiry = "";
+        if (vendor.type !== "freelance" && (!vendor.bizName || !vendor.ssm)) return gToast("Enter the business name and SSM registration number.");
+        if (vendor.type === "enterprise" && !vendor.ssmExpiry) return gToast("Enter the SSM expiry date.");
+        if (vendor.type === "enterprise" && vendor.ssmExpiry < new Date().toISOString().slice(0, 10)) return gToast("Your SSM registration has expired. Renew it first, then register.");
         if (vendor.type === "freelance" && vendor.ic.replace(/\D/g, "").length !== 12) return gToast("Enter your 12-digit MyKad number.");
-        if (!vendor.supplies) return gToast("Tell us what you supply.");
+        if (!cats.length) return gToast("Choose at least one thing you supply.");
+        if (!vendor.address) return gToast("Enter your business address.");
+        if (vendor.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vendor.email)) return gToast("Check the contact email.");
+        if (!vendor.bank || !vendor.account) return gToast("Enter your bank and account number.");
+        if (!qrDoc) return gToast("Upload your bank QR or bank statement header.");
       }
       ev.target.disabled = true;
       const { error } = await sb.rpc("submit_registration", { p_name: name, p_phone: phone, p_role: role, p_note: note, p_vendor: vendor });
@@ -395,6 +420,29 @@
   }
   async function openUsers() { usersOpen = true; await loadUsers(); }
   function closeUsers() { usersOpen = false; usersHost().innerHTML = ""; }
+  function vendorBox(v) {
+    const V = window.__drVend, exp = v.ssmExpiry, expired = exp && exp < new Date().toISOString().slice(0, 10);
+    return `<div class="small" style="background:var(--card,#fff);border-radius:8px;padding:8px 10px;line-height:1.6"><b>${esc(V.VTYPE[v.type] || v.type || "")}</b>${v.bizName ? ` · ${esc(v.bizName)}` : ""}${v.ssm ? ` · SSM <b>${esc(v.ssm)}</b>` : ""}${exp ? ` · expires <b style="${expired ? "color:#c0392b" : ""}">${esc(exp)}${expired ? " (EXPIRED)" : ""}</b>` : ""}${v.ic ? ` · MyKad ${esc(v.ic)}` : ""}
+      <br>Supplies: ${esc((v.cats || []).map(V.catName).join(", ") || v.supplies || "—")}${v.address ? `<br>Address: ${esc(v.address)}` : ""}<br>Payment terms: <b>${esc(V.termName(v.terms))}</b>${v.email ? ` · Email ${esc(v.email)}` : ""}${v.bank ? `<br>Bank: ${esc(v.bank)} ${esc(v.account || "")}` : ""}${v.bankDoc ? ` · <a href="#" data-open-file="${esc(v.bankDoc.id)}">View bank QR / header</a>` : ""}</div>`;
+  }
+  document.addEventListener("click", async (e) => { const a = e.target.closest && e.target.closest("[data-open-file]"); if (!a) return; e.preventDefault();
+    const w = window.open("", "_blank"); const { data, error } = await sb.storage.from("files").createSignedUrl(a.dataset.openFile, 600); if (error || !data) { if (w) w.close(); return gToast("Couldn't open the file."); } if (w) w.location = data.signedUrl; else location.href = data.signedUrl; });
+  window.__drVendorBox = vendorBox;
+  /* approve / reject a vendor registration from the Vendors tab */
+  window.__drVendorDecide = async function (id, status, note) {
+    const { data: u } = await sb.from("members").select("*").eq("id", id).maybeSingle(); if (!u) throw new Error("User not found");
+    const { error } = await sb.rpc("admin_set_member", { p_id: id, p_status: status, p_role: "vendor", p_app_uid: u.app_uid || "", p_note: note || "" }); if (error) throw error;
+    const { data: u2 } = await sb.from("members").select("*").eq("id", id).maybeSingle(); const app = (u2 && u2.app_uid) || u.app_uid;
+    if (status === "approved") {
+      const { data: ex } = await sb.from("docs").select("data").eq("path", "vend/" + app).maybeSingle();
+      const prof = Object.assign({ name: u.name, email: u.email, phone: u.phone, createdAt: new Date().toISOString() }, (ex && ex.data) || {}, u.vendor || {}, { loginEmail: u.email, active: true, approvedAt: new Date().toISOString() });
+      if (!(u.vendor && u.vendor.email)) prof.email = u.email;
+      await sb.from("docs").upsert({ path: "vend/" + app, parent: "vend", data: prof });
+    } else await sb.rpc("doc_merge", { p_path: "vend/" + app, p_patch: { active: false } });
+    window.__drLog(status === "approved" ? "Approved vendor" : "Rejected vendor registration", { about: app, aboutName: (u.vendor && u.vendor.bizName) || u.name || u.email, detail: note || undefined });
+    const r = await sb.functions.invoke("send-mail", { body: { kind: "member_decision", id } }).catch((e) => ({ error: e }));
+    return { emailed: !(r && r.error) };
+  };
   async function loadUsers() {
     const [{ data: m }, { data: d }] = await Promise.all([
       sb.from("members").select("*").order("created_at", { ascending: false }),
@@ -422,7 +470,7 @@
         <div class="row between" style="gap:10px;flex-wrap:wrap"><div style="display:flex;gap:10px;align-items:center">${u.avatar ? `<img src="${esc(u.avatar)}" alt="" referrerpolicy="no-referrer" style="width:36px;height:36px;border-radius:50%">` : ""}<div><b>${esc(u.name || "(no name yet)")}</b><br><span class="small muted">${esc(u.email)}${u.phone ? " · " + esc(u.phone) : ""}</span></div></div>
         <div class="row" style="gap:6px">${chip(u.status)}<span class="chip">${ROLE_NAME[u.role]}</span></div></div>
         ${seed ? "" : waiting ? `<p class="small muted">Signed in but hasn't sent the registration form yet.</p>` : `<p class="small">Registered as <b>${esc(ROLE_NAME[u.requested_role] || "—")}</b>${u.registered_at ? ` · ${new Date(u.registered_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}` : ""}${u.note ? ` · “${esc(u.note)}”` : ""}</p>`}
-        ${u.vendor ? `<div class="small" style="background:var(--card,#fff);border-radius:8px;padding:8px 10px;line-height:1.6"><b>${u.vendor.type === "company" ? "Registered business" : "Freelance"}</b>${u.vendor.bizName ? ` · ${esc(u.vendor.bizName)}` : ""}${u.vendor.ssm ? ` · SSM <b>${esc(u.vendor.ssm)}</b>` : ""}${u.vendor.ic ? ` · MyKad ${esc(u.vendor.ic)}` : ""}<br>Supplies: ${esc(u.vendor.supplies || "—")}${u.vendor.address ? `<br>Address: ${esc(u.vendor.address)}` : ""}${u.vendor.bank ? `<br>Bank: ${esc(u.vendor.bank)} ${esc(u.vendor.account || "")}` : ""}</div>` : ""}
+        ${u.vendor ? vendorBox(u.vendor) : ""}
         ${u.status === "approved" && ["staff", "head"].includes(u.role) ? `<label class="check" style="margin:0"><input type="checkbox" data-order="${u.id}" ${u.can_order ? "checked" : ""}><span>Can order groceries from vendors (e.g. Head of Chef)</span></label>` : ""}
         ${locked ? `<p class="tiny muted">${self ? "This is you." : seed ? "Owner account: always Super Admin." : "Only a Super Admin can change admin accounts."}</p>` : `
         <div class="form"><label class="fld"><span>Access</span><select data-f="role">${roleOpts}</select></label>
@@ -455,7 +503,7 @@
     if (status === "approved" && role === "vendor") {
       const app2 = app || u.app_uid, v = u.vendor || {};
       const { data: ex } = await sb.from("docs").select("data").eq("path", "vend/" + app2).maybeSingle();
-      const prof = Object.assign({ name: u.name, email: u.email, phone: u.phone, createdAt: new Date().toISOString() }, v, (ex && ex.data) || {}, { active: true, approvedAt: new Date().toISOString() });
+      const prof = Object.assign({ name: u.name, email: u.email, phone: u.phone, createdAt: new Date().toISOString() }, (ex && ex.data) || {}, v, { loginEmail: u.email, active: true, approvedAt: new Date().toISOString() }); if (!v.email) prof.email = u.email;
       await sb.from("docs").upsert({ path: "vend/" + app2, parent: "vend", data: prof });
     }
     if (role === "vendor" && status !== "approved") { const app2 = app || u.app_uid; await sb.rpc("doc_merge", { p_path: "vend/" + app2, p_patch: { active: false } }); }
