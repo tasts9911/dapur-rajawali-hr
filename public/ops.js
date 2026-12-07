@@ -65,7 +65,7 @@
   /* ======================= VIEW AS STAFF ======================= */
   const STAFF_SUBS = ["mySelf", "myHr", "myAtt", "myAttPrev", "myLeave", "myPay"];
   function restartStaffSubs() { STAFF_SUBS.forEach((k) => { try { unsub(k); } catch (_) {} }); S.mySelf = undefined; S.myHr = undefined; S.myAtt = {}; S.myLeave = []; S.myPay = []; S.myLogs = null; startStaffSubs(); }
-  ACT.viewAs = (el) => { const u = (el && el.dataset.uid) || S.openStaff; if (!u) return; closeModal(); S.viewAs = { own: S.viewAs ? S.viewAs.own : S.uid, uid: u }; S.uid = u; window.__drReadOnly = true; restartStaffSubs(); S.mode = "staff"; S.stab = "clock"; S.f = {}; render(); window.scrollTo(0, 0); };
+  ACT.viewAs = (el) => { const u = (el && el.dataset.uid) || (el && el.dataset.pick === "1" ? S.f.f_viewAsU : "") || S.openStaff; if (!u) return toast("Choose a staff member first."); closeModal(); S.viewAs = { own: S.viewAs ? S.viewAs.own : S.uid, uid: u }; S.uid = u; window.__drReadOnly = true; restartStaffSubs(); S.mode = "staff"; S.stab = "clock"; S.f = {}; render(); window.scrollTo(0, 0); };
   ACT.exitViewAs = () => { if (!S.viewAs) return; S.uid = S.viewAs.own; S.viewAs = null; window.__drReadOnly = false; restartStaffSubs(); S.mode = "admin"; S.f = {}; render(); };
   const _toggleMode = ACT.toggleMode; ACT.toggleMode = (el) => { if (S.viewAs) return ACT.exitViewAs(); return _toggleMode(el); };
   const _staffSheet = staffSheet;
@@ -455,6 +455,13 @@
   staffView = function () {
     const banner = S.viewAs ? `<div class="banner info" style="position:sticky;top:0;z-index:5"><div><b class="t">Viewing as ${esc(nameOf(S.viewAs.uid))} — view only</b><span class="small">This is exactly what they see. Buttons won't change anything.</span></div><button class="btn sm gold" data-act="exitViewAs">Exit</button></div>` : "";
     if (S.stab === "order" && canView() && !S.viewAs) return banner + groStaffView();
+    if (S.isOwner && !S.viewAs && S.mode === "staff") {
+      const people = Object.keys(S.self || {}).map((u) => ({ u, n: nameOf(u), st: staffStatus(u) })).sort((a, b) => (isArchived(a.u) ? 1 : 0) - (isArchived(b.u) ? 1 : 0) || a.n.localeCompare(b.n));
+      const picker = `<div class="card" style="gap:8px"><h2>See a staff member's view</h2><p class="small muted">Choose anyone who has registered to see their portal exactly as they see it — clock in, leave, pay, contract and profile. View only: nothing can be changed.</p>
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><div style="flex:1;min-width:220px">${sel("f_viewAsU", "Staff member", [["", "Choose staff…"], ...people.map((p) => [p.u, `${p.n}${p.st && p.st.t ? " — " + p.st.t : ""}`])], "")}</div><button class="btn gold" data-act="viewAs" data-pick="1">👁 View their portal</button></div></div>`;
+      if (!S.mySelf) return picker + `<details class="card"><summary class="small">Register yourself as staff (only if you also work as staff)</summary>${_staffView()}</details>`;
+      return picker + _staffView();
+    }
     let h = _staffView();
     if (S.stab === "me" && S.mySelf && S.myHr) { loadMyLogs(); h += `<div class="card"><h2>My activity</h2><p class="small muted">Only you (and the owner) can see this.</p>${logList(S.myLogs, false)}</div>`; }
     return banner + h;
