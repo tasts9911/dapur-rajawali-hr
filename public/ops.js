@@ -21,7 +21,7 @@
     mxSave: "Changed access matrix", flowSave: "Changed approval flow", tplSave: "Saved a contract template", tplApprove: "Approved a contract template", addAdj: "Added a pay adjustment",
     delAdj: "Removed a pay adjustment", ooSet: "Set a one-off payment", finalise: "Finalised a payslip", finaliseAll: "Finalised payslips", resendSlip: "Resent a payslip", resendMail: "Resent an email",
     addHol: "Added a public holiday", delHol: "Removed a public holiday", resetHolYes: "Reset public holidays", pnSaveDraft: "Saved a Pay now draft", saveDraftTerms: "Saved contract terms draft",
-    archToggle: "Changed archive", stockSave: "Counted stock", poApprove: "Approved grocery order", poReject: "Returned grocery order", poSend: "Sent grocery order", paySave: "Recorded vendor payment", venDecide: "Decided vendor registration", vendToggle: "Changed vendor status", itSave: "Added grocery item", ackSave: "Changed acknowledgements", emSave: "Changed email events",
+    archToggle: "Changed archive", stockSave: "Checked stock", poApprove: "Approved grocery order", poReject: "Returned grocery order", poSend: "Sent grocery order", paySave: "Recorded vendor payment", venDecide: "Decided vendor registration", vendToggle: "Changed vendor status", itSave: "Added grocery item", ackSave: "Changed acknowledgements", emSave: "Changed email events",
   };
   const SKIP = new Set(["tab", "stab", "close", "scrim", "refresh", "pickMonth"]);
   const human = (k) => k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
@@ -88,7 +88,7 @@
     sub("groItems", () => db.doc("cat/items").onSnapshot((s) => { const d = s.exists ? s.data() : {}; S.gro.items = parseItems(d.items); S.gro.ready = true; softRender(); }, err));
     sub("groVend", () => db.collection("vend").onSnapshot((q) => { const o = {}; q.docs.forEach((d) => (o[d.id] = { uid: d.id, ...d.data() })); S.gro.vendors = o; Object.keys(o).forEach((u) => sub("groPrice:" + u, () => db.doc(`vend/${u}/prices`).onSnapshot((s) => { S.gro.prices[u] = (s.exists && s.data().items) || {}; softRender(); }, err))); softRender(); }, err));
     sub("groPO", () => db.collection("po").onSnapshot((q) => { const o = {}; q.docs.forEach((d) => (o[d.id] = { id: d.id, ...d.data() })); S.gro.orders = o; softRender(); }, err));
-    sub("groStock", () => db.doc("stock/current").onSnapshot((s) => { S.gro.stock = s.exists ? s.data() : { items: {}, freq: "daily" }; softRender(); }, err));
+    sub("groStock", () => db.doc("stock/current").onSnapshot((s) => { S.gro.stock = s.exists ? s.data() : { items: {} }; softRender(); }, err));
     if (canManage()) loadVendRegs();
   }
   const item = (id) => S.gro.items.find((i) => i.id === id);
@@ -133,10 +133,12 @@
   ACT.pickNew = (el) => { const l = S.f.po.lines[+el.dataset.i]; const q = el.dataset.q.trim(); l.item = "__new"; l.nname = q.replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()); l.ncat = "O"; l.nunit = "kg"; l.sure = false; drawModal(); };
 
   /* ---- stock ---- */
-  const stockOf = () => S.gro.stock || { items: {}, freq: "daily" };
-  function stockState() { const s = stockOf(); const last = s.lastCountAt; const t = todayStr(); if (!last) return { ok: false, msg: "No stock count yet" };
-    const d = last.slice(0, 10), localD = ymdLocal(last); const ok = s.freq === "weekly" ? localD >= addDays(t, -6) : localD === t;
-    return { ok, msg: ok ? `Counted ${fmtDT(last)}` : `Last counted ${fmtDT(last)} — ${s.freq === "weekly" ? "more than a week ago" : "not today"}`, d }; }
+  const stockOf = () => S.gro.stock || { items: {} };
+  function stockState() { const s = stockOf(); const last = s.lastCountAt;
+    const lastOrder = Object.values(S.gro.orders).map((o) => o.createdAt || "").sort().pop() || "";
+    if (!last) return { ok: false, msg: "The stock hasn't been checked yet" };
+    const ok = !lastOrder || last > lastOrder;
+    return { ok, msg: ok ? `Stock checked ${fmtDT(last)}` : `Stock last checked ${fmtDT(last)}, before the last order` }; }
   function ymdLocal(iso) { const x = new Date(iso); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; }
   const trackedIds = () => { const s = stockOf(); const ids = new Set(Object.keys(s.items || {})); (S.stockAdd || []).forEach((i) => ids.add(i)); return [...ids].filter(item); };
   function stockView() {
@@ -149,17 +151,15 @@
         <td style="width:110px">${can ? `<input type="number" min="0" step="0.01" data-stk="${esc(it.id)}" value="${esc(cur)}" style="width:100%" placeholder="count">` : `<b>${r.qty != null ? r2(r.qty) : "—"}</b>`}${r.countedAt ? `<div class="tiny muted">counted ${fmtD(r.countedAt)}</div>` : ""}${r.addedSinceCount ? `<div class="tiny">+${r2(r.addedSinceCount)} delivered since</div>` : ""}</td>
         <td class="small">${lb ? `${r2(lb.qty || 0) ? r2(lb.qty) + " " + esc(lb.unit || it.unit) + " @ " : ""}RM ${(+lb.price).toFixed(2)}<div class="tiny muted">${esc(lb.v || lb.vendor || "")} · ${fmtD(lb.at)}</div>` : "—"}</td>
         <td class="r num">${val ? RM(val) : "—"}</td><td class="r num">${spendM[it.id] ? RM(spendM[it.id]) : "—"}</td></tr>`; }).join("");
-    return `<div class="card" style="gap:8px;margin-top:8px;background:var(--sunk)"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><b>Stock count</b> ${st.ok ? `<span class="chip ok">Up to date</span>` : `<span class="chip bad">Count needed</span>`}<div class="small muted">${esc(st.msg)}${s.lastCountByName ? " by " + esc(s.lastCountByName) : ""}. New orders are blocked until the stock is counted ${s.freq === "weekly" ? "(once a week)" : "(every day)"}.</div></div>
-      ${can ? `<label class="small" style="display:inline-flex;gap:6px;align-items:center">Count <select data-stkfreq="1"><option value="daily" ${s.freq !== "weekly" ? "selected" : ""}>every day</option><option value="weekly" ${s.freq === "weekly" ? "selected" : ""}>every week</option></select></label>` : ""}</div>
+    return `<div class="card" style="gap:8px;margin-top:8px;background:var(--sunk)"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><b>Stock check</b> ${st.ok ? `<span class="chip ok">Checked — you can order</span>` : `<span class="chip warn">Check before the next order</span>`}<div class="small muted">${esc(st.msg)}${s.lastCountByName ? " by " + esc(s.lastCountByName) : ""}. Before every new order, check the quantities below and press Save — then the order form opens.</div></div></div>
       <p class="tiny muted">Deliveries you confirm as received are added to the stock automatically, with the date and price of the last purchase.</p></div>
       ${can ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px"><div style="flex:1;min-width:220px">${pickBox("stock", 0, "Add an item to the stock list — type e.g. bawang")}</div></div>` : ""}
       <div class="tw"><table class="t"><thead><tr><th>Item</th><th>Unit</th><th>In stock</th><th>Last purchased</th><th class="r">Value</th><th class="r">Spent ${esc(monthName(m).split(" ")[0])}</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="muted">No items in the stock list yet.${can ? " Add the items you keep in the kitchen above, then count them." : ""}</td></tr>`}</tbody>
       ${rows ? `<tfoot><tr><td colspan="4" class="r"><b>Stock value (at last price)</b></td><td class="r num"><b>${RM(totVal)}</b></td><td class="r num"><b>${RM(Object.values(spendM).reduce((a, b) => a + b, 0))}</b></td></tr></tfoot>` : ""}</table></div>
-      ${can && ids.length ? `<div class="row"><button class="btn gold" data-act="stockSave" ${S.busy ? "disabled" : ""}>Save stock count</button><span class="small muted">Enter the quantity you have now for every item (0 if none).</span></div>` : ""}
+      ${can && ids.length ? `<div class="row"><button class="btn gold" data-act="stockSave" ${S.busy ? "disabled" : ""}>${S.afterCount ? "Save stock & continue to order" : "Save stock check"}</button><span class="small muted">The numbers shown are the current stock (last check + deliveries received). Change any that are different, enter 0 if none.</span></div>` : ""}
       ${(s.history || []).length ? `<details><summary class="small">Count history</summary>${s.history.slice().reverse().slice(0, 30).map((h) => `<div class="small">${fmtDT(h.at)} · ${esc(h.byName || "")} · ${h.n} items</div>`).join("")}</details>` : ""}`;
   }
   document.addEventListener("input", (e) => { const t = e.target; if (t.dataset && t.dataset.stk) S.f["stk_" + t.dataset.stk] = t.value; });
-  document.addEventListener("change", async (e) => { const t = e.target; if (!t.dataset || !t.dataset.stkfreq) return; try { await S.db.doc("stock/current").update({ freq: t.value }); window.__drLog("Changed stock count frequency", { detail: t.value === "weekly" ? "every week" : "every day" }); toast(t.value === "weekly" ? "Stock is now counted once a week" : "Stock is now counted every day"); } catch (er) { toast(writeErr(er)); } });
   ACT.stockSave = async () => { const s = stockOf(); const ids = trackedIds(); const items = { ...(s.items || {}) }; const at = nowIso(); const missing = [];
     for (const id of ids) { const v = S.f["stk_" + id] !== undefined ? S.f["stk_" + id] : (items[id] || {}).qty; if (v === "" || v == null || isNaN(+v)) { missing.push(item(id).name); continue; }
       items[id] = { ...(items[id] || {}), qty: r2(v), countedAt: at, countedBy: S.uid, addedSinceCount: 0 }; }
@@ -169,7 +169,8 @@
     try { await S.db.doc("stock/current").update({ items, lastCountAt: at, lastCountBy: S.uid, lastCountByName: me().name || "", history: hist });
       await S.db.doc("stock/c" + Date.now().toString(36)).set({ at, by: S.uid, byName: me().name || "", counts: Object.fromEntries(ids.map((id) => [id, items[id].qty])) });
       S.gro.stock = { ...s, items, lastCountAt: at, lastCountBy: S.uid, lastCountByName: me().name || "", history: hist };
-      ids.forEach((id) => delete S.f["stk_" + id]); S.stockAdd = []; window.__drLog("Counted stock", { detail: `${ids.length} items` }); toast("Stock count saved"); } catch (e) { toast(writeErr(e)); } finally { S.busy = false; render(); } };
+      ids.forEach((id) => delete S.f["stk_" + id]); S.stockAdd = []; window.__drLog("Checked stock", { detail: `${ids.length} items` }); toast("Stock saved");
+      if (S.afterCount) { S.afterCount = false; S.busy = false; render(); return ACT.poNew(); } } catch (e) { toast(writeErr(e)); } finally { S.busy = false; render(); } };
   async function addToStock(o) { if (o.stockAdded || !o.supply) return; const s = stockOf(); const items = { ...(s.items || {}) };
     o.supply.lines.forEach((l) => { if (!item(l.id)) return; const r = { ...(items[l.id] || {}) }; r.qty = r2((+r.qty || 0) + (+l.qty || 0)); r.addedSinceCount = r2((+r.addedSinceCount || 0) + (+l.qty || 0)); r.lastBuy = { qty: l.qty, price: l.price, unit: l.unit, at: o.deliverOn, po: o.no, vendor: o.vendorName }; items[l.id] = r; });
     await S.db.doc("stock/current").update({ items }); S.gro.stock = { ...s, items }; await S.db.doc("po/" + o.id).update({ stockAdded: true }); o.stockAdded = true; }
@@ -198,14 +199,14 @@
     return `<div class="card"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><h2>Groceries</h2><p class="small muted">Count the stock, order for the next day, the owner approves, the vendor is notified and delivers, and records what was actually supplied with a receipt.</p></div>${canOrder() ? `<button class="btn gold" data-act="poNew">+ New order</button>` : `<span class="chip">${esc(LEVEL_NAME[groLevel()])}</span>`}</div>
       ${mine ? `<button class="item" data-act="poOpen" data-id="${esc(mine.id)}" style="text-align:left;width:100%;background:var(--sunk)"><div style="flex:1"><span class="tiny muted">YOUR LAST ORDER</span><div><b>${esc(mine.no)}</b> · ${esc(mine.vendorName)} · deliver ${fmtD(mine.deliverOn)}</div><div class="small muted">${lastH ? `${esc(lastH.action)} · ${fmtDT(lastH.at)}${lastH.who ? " · " + esc(lastH.who) : ""}${lastH.note ? ` — “${esc(lastH.note)}”` : ""}` : ""}</div></div>${stChip(mine.status)}</button>` : ""}
       <div class="grid3"><div class="stat"><span class="v num">${tm.length}</span><span class="l">For tomorrow (${fmtD(t)})</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "review").length}</span><span class="l">Waiting for approval</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "delivered" || o.status === "issue").length}</span><span class="l">Delivered — check / problems</span></div></div>
-      ${canOrder() && !st.ok ? `<div class="banner bad"><div><b class="t">Count the stock before ordering</b><span class="small">${esc(st.msg)}. Open the Stock tab, enter what you have, and save.</span></div><button class="btn sm gold" data-act="subTab" data-key="groTab" data-k="stock">Count stock</button></div>` : ""}</div>`;
+      ${canOrder() && !st.ok && S.groTab !== "stock" ? `<div class="banner info"><div><b class="t">Next order starts with a stock check</b><span class="small">${esc(st.msg)}. Press “+ New order” — you'll check the stock first, then the order form opens.</span></div></div>` : ""}</div>`;
   }
   const subTabs = (key, cur, list) => `<div class="row" style="gap:6px;flex-wrap:wrap">${list.map(([k, l, c]) => `<button class="btn sm ${cur === k ? "gold" : "ghost"}" data-act="subTab" data-key="${key}" data-k="${k}">${l}${c ? ` (${c})` : ""}</button>`).join("")}</div>`;
-  ACT.subTab = (el) => { S[el.dataset.key] = el.dataset.k; S.f = {}; S.stockAdd = []; render(); };
+  ACT.subTab = (el) => { S[el.dataset.key] = el.dataset.k; S.f = {}; S.stockAdd = []; if (el.dataset.k !== "stock") S.afterCount = false; render(); };
   function groBody() {
     startGro(); if (!S.gro.ready) return `<div class="loader">Loading groceries…</div>`;
     const t = S.groTab || "orders"; const st = stockState();
-    const tabs = [["orders", "Orders"], ["stock", st.ok ? "Stock" : "Stock ⚠"], ["spend", "Spending"], ["items", "Items & prices"]]; if (me().role === "super") tabs.push(["access", "Access"]);
+    const tabs = [["orders", "Orders"], ["stock", "Stock"], ["spend", "Spending"], ["items", "Items & prices"]]; if (me().role === "super") tabs.push(["access", "Access"]);
     const body = t === "stock" ? stockView() : t === "spend" ? spendView() : t === "items" ? itemsView() : t === "access" ? accessView() : ordersBlock();
     return groHeader() + `<div class="card">${subTabs("groTab", t, tabs)}${body}</div>`;
   }
@@ -213,7 +214,7 @@
   ADMIN.groceries = () => (canView() ? groBody() : `<div class="card"><h2>Groceries</h2><p class="small muted">You don't have access to groceries. Ask the Super Admin to share it with you.</p></div>`);
 
   /* ---- new / edit order ---- */
-  ACT.poNew = () => { if (!canOrder()) return; const st = stockState(); if (!st.ok) { S.groTab = "stock"; render(); return toast("Count the stock first — " + st.msg + "."); }
+  ACT.poNew = () => { if (!canOrder()) return; const st = stockState(); if (!st.ok) { S.groTab = "stock"; S.afterCount = true; closeModal(); render(); window.scrollTo(0, 0); return toast("First check the stock and save — then the order form opens."); }
     S.f = { po: { vendor: "", date: tomorrow(), lines: [{ item: "", qty: "" }], note: "" } }; openModal(poForm); };
   ACT.poEdit = (el) => { const o = S.gro.orders[el.dataset.id]; S.f = { po: { editId: o.id, vendor: o.vendor, date: o.deliverOn, note: o.note || "", lines: o.lines.map((l) => ({ item: l.id, qty: l.qty })) } }; openModal(poForm); };
   function poForm() {
@@ -252,7 +253,7 @@
   async function addItems(newOnes) { if (!newOnes.length) return; const cur = await S.db.doc("cat/items").get(); const d = cur.exists ? cur.data() : {}; const rows = (d.items || []).concat(newOnes.map((it) => [it.id, it.name, it.unit, 1, it.packPrice == null ? null : it.packPrice, "", it.cat]));
     await S.db.doc("cat/items").update({ items: rows }); newOnes.forEach((it) => S.gro.items.push({ ...it, per: it.packPrice || null, last: null })); }
   ACT.poSend = async () => { const p = S.f.po; if (!p.vendor) return toast("Choose the vendor."); if (!p.date) return toast("Choose the delivery date.");
-    if (!p.editId && !stockState().ok) return toast("Count the stock first.");
+    if (!p.editId && !stockState().ok) return toast("Check and save the stock first.");
     const fresh = []; const lines = [];
     for (const l of p.lines) { if (!l.item) continue; if (!(+l.qty > 0)) return toast("Enter a quantity for every item, or remove the row.");
       if (l.item === "__new") { const name = String(l.nname || "").trim().replace(/\s+/g, " "); if (!name) return toast("Type the name of the new item, or remove that row.");
