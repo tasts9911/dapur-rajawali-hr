@@ -133,9 +133,9 @@
     return h; }
   document.addEventListener("input", (e) => { const t = e.target; if (!t.dataset || !t.dataset.pick) return; const box = t.parentElement.querySelector(".pick-list"); if (box) box.innerHTML = t.value.trim() ? pickListHtml(t.dataset.pick, t.dataset.i, t.value) : ""; });
   ACT.pickItem = (el) => { const { ctx, i, id } = el.dataset;
-    if (ctx === "po") { const l = S.f.po.lines[+i]; if (S.f.po.lines.some((x, k) => k !== +i && x.item === id)) return toast("That item is already in this order — change its quantity instead."); l.item = id; delete l.unit; drawModal(); }
+    if (ctx === "po") { const l = S.f.po.lines[+i]; if (S.f.po.lines.some((x, k) => k !== +i && x.item === id)) return toast("That item is already in this order — change its quantity instead."); l.item = id; delete l.unit; drawModal(); autosave(); }
     else if (ctx === "stock") { S.stockAdd = Array.from(new Set([...(S.stockAdd || []), id])); render(); } };
-  ACT.pickNew = (el) => { const l = S.f.po.lines[+el.dataset.i]; const q = el.dataset.q.trim(); l.item = "__new"; l.nname = q.replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()); l.ncat = "O"; l.nunit = "kg"; l.sure = false; drawModal(); };
+  ACT.pickNew = (el) => { const l = S.f.po.lines[+el.dataset.i]; const q = el.dataset.q.trim(); l.item = "__new"; l.nname = q.replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()); l.ncat = "O"; l.nunit = "kg"; l.sure = false; drawModal(); autosave(); };
 
   /* ---- stock ---- */
   const stockOf = () => S.gro.stock || { items: {} };
@@ -222,9 +222,34 @@
   ADMIN.groceries = () => (canView() ? groBody() : `<div class="card"><h2>Groceries</h2><p class="small muted">You don't have access to groceries. Ask the Super Admin to share it with you.</p></div>`);
 
   /* ---- new / edit order ---- */
-  ACT.poNew = () => { if (!canOrder()) return;
-    S.f = { po: { vendor: "", date: tomorrow(), lines: [{ item: "", qty: "" }], note: "" } }; openModal(poForm); };
-  ACT.poEdit = (el) => { const o = S.gro.orders[el.dataset.id]; S.f = { po: { editId: o.id, vendor: o.vendor, date: o.deliverOn, note: o.note || "", lines: o.lines.map((l) => ({ item: l.id, qty: l.qty, have: l.stockNow, unit: l.unit })) } }; openModal(poForm); };
+  /* ---- drafts: autosave while typing + Save draft button (kept in the database, so it works on any device) ---- */
+  const draftPath = (editId) => `stock/draft_${S.uid}${editId ? "_" + editId : ""}`;
+  const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (_) { return null; } };
+  const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+  const hasContent = (po) => po && (po.lines || []).some((l) => l.item || l.qty || l.have || l.nname);
+  function draftStatus(t) { const e = document.getElementById("poDraftSt"); if (e) e.textContent = t; }
+  async function saveDraft(manual) { const po = S.f && S.f.po; if (!po || window.__drReadOnly) return; const at = nowIso(); const k = draftPath(po.editId);
+    lsSet("dr:" + k, { po, at }); S.f.draftAt = at;
+    try { await S.db.doc(k).set({ po, at, by: S.uid }); draftStatus(`Draft saved ${fmtT ? fmtT(at) : at.slice(11, 16)}`); if (manual) toast("Draft saved — you can continue later, on any device."); }
+    catch (_) { draftStatus("Draft saved on this device"); if (manual) toast("Draft saved on this device."); } }
+  function autosave() { if (!S.f || !S.f.po) return; draftStatus("Saving…"); clearTimeout(S._ds); S._ds = setTimeout(() => saveDraft(false), 1200); }
+  async function clearDraft(editId) { const k = draftPath(editId); lsSet("dr:" + k, null); try { await S.db.doc(k).set({ cleared: true, at: nowIso() }); } catch (_) {} }
+  async function loadDraft(editId) { const k = draftPath(editId); let d = lsGet("dr:" + k);
+    try { const r = await S.db.doc(k).get(); const x = r.exists ? r.data() : null; if (x && !x.cleared && (!d || x.at > d.at)) d = x; if (x && x.cleared && d && x.at > d.at) d = null; } catch (_) {}
+    return d && hasContent(d.po) ? d : null; }
+  ["input", "change"].forEach((ev) => document.addEventListener(ev, (e) => { const t = e.target; if (!t.dataset) return; if ((t.dataset.po || t.dataset.pick === "po") && S.f && S.f.po) autosave(); if ((t.dataset.apq !== undefined || t.dataset.apn !== undefined || t.dataset.apu !== undefined || t.dataset.apv || t.id === "f_apNote") && S.openPO) apSave(); }));
+  ACT.poDraftSave = () => { clearTimeout(S._ds); saveDraft(true); };
+  ACT.poDraftDiscard = async () => { const editId = S.f.po && S.f.po.editId; await clearDraft(editId); toast("Draft discarded"); if (editId) ACT.poEdit({ dataset: { id: editId } }); else { S.f = { po: { vendor: "", date: tomorrow(), lines: [{ item: "", qty: "" }], note: "" } }; drawModal(); } };
+  // approval adjustments (quantities, names, units, vendor, note) are kept per order until approved/returned
+  const apKeys = () => Object.keys(S.f || {}).filter((k) => /^ap[qnu]_|^apV$|^f_apNote$/.test(k));
+  function apSave() { clearTimeout(S._as); S._as = setTimeout(() => { const o = S.openPO; if (!o) return; const v = {}; apKeys().forEach((k) => (v[k] = S.f[k])); lsSet("dr:ap:" + o, Object.keys(v).length ? { v, at: nowIso() } : null); const e = document.getElementById("apDraftSt"); if (e) e.textContent = "Changes kept as draft"; }, 600); }
+  ACT.apDraftSave = () => { apSave(); toast("Your changes are kept — come back any time to approve."); };
+  ACT.poNew = async () => { if (!canOrder()) return;
+    S.f = { po: { vendor: "", date: tomorrow(), lines: [{ item: "", qty: "" }], note: "" } };
+    const d = await loadDraft(null); if (d) { S.f.po = d.po; S.f.draftAt = d.at; S.f.draftRestored = true; if (!S.f.po.date || S.f.po.date < todayStr()) S.f.po.date = tomorrow(); }
+    openModal(poForm); };
+  ACT.poEdit = async (el) => { const o = S.gro.orders[el.dataset.id]; S.f = { po: { editId: o.id, vendor: o.vendor, date: o.deliverOn, note: o.note || "", lines: o.lines.map((l) => ({ item: l.id, qty: l.qty, have: l.stockNow, unit: l.unit })) } };
+    const d = await loadDraft(o.id); if (d) { S.f.po = d.po; S.f.draftAt = d.at; S.f.draftRestored = true; } openModal(poForm); };
   function poForm() {
     const p = S.f.po; const vs = activeVendors(); const mgr = canManage();
     const lines = p.lines.map((l, i) => {
@@ -248,7 +273,8 @@
     <div class="row between" style="flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="poAddLine">+ Add item</button><span class="tiny muted"><b>Stock now</b> = how much of that item you have in the kitchen right now (0 if none). Only the items you're ordering need checking.</span></div>
     <label class="fld full"><span>Note (optional)</span><input data-po="note" value="${esc(p.note)}" placeholder="e.g. deliver before 9am, call when outside"></label>
     <div class="row between">${mgr ? `<b>Estimated total ${RM(est)}</b>` : "<span></span>"}<span class="tiny muted">${mgr ? "As owner, your order goes straight to the vendor." : "The owner approves it first, then it's sent to the vendor."}</span></div>
-    <div class="row"><button class="btn gold" data-act="poSend" ${S.busy ? "disabled" : ""}>${mgr ? "Send order to vendor" : p.editId ? "Send again for approval" : "Submit for approval"}</button><button class="btn ghost" data-act="close">Cancel</button></div>`;
+    ${S.f.draftRestored ? `<div class="banner info"><div><b class="t">Draft restored</b><span class="small">Saved ${fmtDT(S.f.draftAt)}. Carry on where you left off.</span></div><button class="btn sm ghost" data-act="poDraftDiscard">Start fresh</button></div>` : ""}
+    <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><button class="btn gold" data-act="poSend" ${S.busy ? "disabled" : ""}>${mgr ? "Send order to vendor" : p.editId ? "Send again for approval" : "Submit for approval"}</button><button class="btn" data-act="poDraftSave">💾 Save draft</button><button class="btn ghost" data-act="close">Close</button><span class="tiny muted" id="poDraftSt">${S.f.draftAt ? "Draft saved " + fmtDT(S.f.draftAt) : "Autosaves as you type"}</span></div>`;
   }
   document.addEventListener("change", (e) => { const t = e.target; if (!t.dataset || !t.dataset.po || !S.f.po) return; const p = S.f.po;
     if (t.dataset.po === "vendor") p.vendor = t.value; else if (t.dataset.po === "date") p.date = t.value; else if (t.dataset.po === "note") p.note = t.value;
@@ -256,7 +282,7 @@
     if (modalRender && !["qty", "have", "note", "sure"].includes(t.dataset.po)) drawModal(); });
   document.addEventListener("input", (e) => { const t = e.target; if (!t.dataset || !S.f.po) return; if (t.dataset.po === "note") S.f.po.note = t.value; if (["qty", "nname", "have"].includes(t.dataset.po)) { const l = S.f.po.lines[+t.dataset.i]; if (l) l[t.dataset.po] = t.value; } });
   ACT.poAddLine = () => { S.f.po.lines.push({ item: "", qty: "" }); drawModal(); setTimeout(() => { const ins = document.querySelectorAll('[data-pick="po"]'); if (ins.length) ins[ins.length - 1].focus(); }, 0); };
-  ACT.poDelLine = (el) => { S.f.po.lines.splice(+el.dataset.i, 1); if (!S.f.po.lines.length) S.f.po.lines.push({ item: "", qty: "" }); drawModal(); };
+  ACT.poDelLine = (el) => { S.f.po.lines.splice(+el.dataset.i, 1); if (!S.f.po.lines.length) S.f.po.lines.push({ item: "", qty: "" }); drawModal(); autosave(); };
   ACT.poBackToList = (el) => { const l = S.f.po.lines[+el.dataset.i]; if (l) { l.item = ""; delete l.nname; } drawModal(); };
   async function addItems(newOnes) { if (!newOnes.length) return; const cur = await S.db.doc("cat/items").get(); const d = cur.exists ? cur.data() : {}; const rows = (d.items || []).concat(newOnes.map((it) => [it.id, it.name, it.unit, 1, it.packPrice == null ? null : it.packPrice, "", it.cat]));
     await S.db.doc("cat/items").update({ items: rows }); newOnes.forEach((it) => S.gro.items.push({ ...it, per: it.packPrice || null, last: null })); }
@@ -284,11 +310,11 @@
         await S.db.doc("stock/current").update({ items }); S.gro.stock = { ...s0, items }; } catch (_) { toast("Order saved, but the stock couldn't be updated."); }
       window.__drLog(action, { detail: `${d.no} · ${d.vendorName} · deliver ${fmtD(d.deliverOn)} · ${RM(d.estTotal)}`, ref: ["po/" + id] });
       if (mgr) { notify(id, "new"); toast(`${d.no} sent to ${d.vendorName}`); } else { notify(id, "review"); toast(`${d.no} submitted for approval. The owner will choose the vendor and approve it.`); }
-      S.f = {}; S.openPO = id; openModal(poView); }
+      clearDraft(p.editId || null); S.f = {}; S.openPO = id; openModal(poView); }
     catch (e) { toast(writeErr(e)); } finally { S.busy = false; render(); } };
 
   /* ---- order detail ---- */
-  ACT.poOpen = (el) => { S.openPO = el.dataset.id; S.f = {}; openModal(poView); };
+  ACT.poOpen = (el) => { S.openPO = el.dataset.id; S.f = {}; const o = S.gro.orders[S.openPO]; const d = o && o.status === "review" && canManage() ? lsGet("dr:ap:" + S.openPO) : null; if (d && d.v) { Object.assign(S.f, d.v); S.f.apRestored = d.at; } openModal(poView); };
   function poView() {
     const o = S.gro.orders[S.openPO]; if (!o) return `<p>Order not found.</p>`; const sup = o.supply; const st = o.status; const mgr = canManage(); const can = canOrder();
     const editing = mgr && st === "review";
@@ -310,7 +336,7 @@
     ${!mgr ? `<div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Ordered</th>${sup ? '<th class="r">Delivered</th>' : ""}</tr></thead><tbody>${rows}${extra}</tbody></table></div>` : `<div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Ordered</th><th class="r">Price</th>${sup ? '<th class="r">Delivered</th><th class="r">Vendor price</th><th class="r">Amount</th>' : '<th class="r">Amount</th>'}</tr></thead><tbody>${rows}${extra}</tbody>
     <tfoot><tr><td colspan="${sup ? 5 : 3}" class="r"><b>${sup ? "Delivered total" : "Estimated total"}</b></td><td class="r num"><b>${RM(sup ? sup.total : o.estTotal)}</b></td></tr>${sup ? `<tr><td colspan="5" class="r small muted">Ordered (estimate)</td><td class="r num small muted">${RM(o.estTotal)}</td></tr>` : ""}</tfoot></table></div>`}
     ${o.note ? `<p class="small"><b>Note:</b> ${esc(o.note)}</p>` : ""}
-    ${editing ? `<div class="card" style="gap:8px"><h3>Approve this order</h3>${(() => { const vs = activeVendors(); const cur = S.f.apV !== undefined ? S.f.apV : o.vendor || ""; return vs.length ? `<label class="fld"><span>Vendor <b class="req">*</b></span><select data-apv="1"><option value="">Choose vendor…</option>${vs.map((x) => `<option value="${esc(x.uid)}" ${x.uid === cur ? "selected" : ""}>${esc(x.bizName || x.name)}${x.supplies ? " — " + esc(x.supplies) : ""}</option>`).join("")}</select>${cur ? `<span class="tiny muted">Terms ${esc(VD().termName((S.gro.vendors[cur] || {}).terms))} · estimated with this vendor's prices: <b>${RM(o.lines.reduce((n, l, i) => n + (+(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty) || 0) * priceFor(cur, l.id).price, 0))}</b></span>` : ""}</label>` : `<div class="banner bad"><div><b class="t">No approved vendors yet</b><span class="small">Approve a vendor in the Vendors tab first.</span></div></div>`; })()}<p class="small muted">You can change quantities above (0 removes the item). Approving sends it to the vendor by email.</p>${inp("f_apNote", "Note (optional for approve, required to return)", "", { ph: "e.g. reduce ayam, we still have stock" })}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poApprove">Approve & send to vendor</button><button class="btn danger" data-act="poReject">Return to ${esc((o.byName || "orderer").split(" ")[0])}</button></div></div>` : ""}
+    ${editing ? `<div class="card" style="gap:8px"><h3>Approve this order</h3>${(() => { const vs = activeVendors(); const cur = S.f.apV !== undefined ? S.f.apV : o.vendor || ""; return vs.length ? `<label class="fld"><span>Vendor <b class="req">*</b></span><select data-apv="1"><option value="">Choose vendor…</option>${vs.map((x) => `<option value="${esc(x.uid)}" ${x.uid === cur ? "selected" : ""}>${esc(x.bizName || x.name)}${x.supplies ? " — " + esc(x.supplies) : ""}</option>`).join("")}</select>${cur ? `<span class="tiny muted">Terms ${esc(VD().termName((S.gro.vendors[cur] || {}).terms))} · estimated with this vendor's prices: <b>${RM(o.lines.reduce((n, l, i) => n + (+(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty) || 0) * priceFor(cur, l.id).price, 0))}</b></span>` : ""}</label>` : `<div class="banner bad"><div><b class="t">No approved vendors yet</b><span class="small">Approve a vendor in the Vendors tab first.</span></div></div>`; })()}<p class="small muted">You can change quantities above (0 removes the item). Approving sends it to the vendor by email.</p>${inp("f_apNote", "Note (optional for approve, required to return)", "", { ph: "e.g. reduce ayam, we still have stock" })}<div class="row" style="gap:8px;flex-wrap:wrap">${S.f.apRestored ? `<span class="chip info">Your earlier changes restored (${fmtDT(S.f.apRestored)})</span>` : ""}<button class="btn gold" data-act="poApprove">Approve & send to vendor</button><button class="btn" data-act="apDraftSave">💾 Save draft</button><span class="tiny muted" id="apDraftSt">Changes autosave</span><button class="btn danger" data-act="poReject">Return to ${esc((o.byName || "orderer").split(" ")[0])}</button></div></div>` : ""}
     ${can && !mgr && o.by === S.uid && ["review", "rejected"].includes(st) ? `<div class="row" style="gap:8px"><button class="btn ${st === "rejected" ? "gold" : ""}" data-act="poEdit" data-id="${esc(o.id)}">Change order</button></div>` : ""}
     ${sup ? `<div class="card" style="background:var(--sunk);gap:6px"><h3>Vendor's delivery record</h3><p class="small">Recorded ${fmtDT(sup.at)}${sup.note ? ` · “${esc(sup.note)}”` : ""}</p>
       ${(sup.photos || []).length ? `<div class="small"><b>📦 Delivery photos</b></div><div style="display:flex;flex-wrap:wrap;gap:6px">${sup.photos.map((f, k) => `<button class="btn sm" data-act="viewFile" data-id="${esc(f.id)}" data-name="Delivery photo ${k + 1}" data-type="${esc(f.type || "")}">Photo ${k + 1}</button>`).join("")}</div>` : ""}
@@ -346,9 +372,9 @@
     try { await patchItems(patches); } catch (e) { return toast(e.message || writeErr(e)); }
     if (renamed.length) window.__drLog("Renamed grocery items", { detail: renamed.join("; ") });
     const changed = lines.length !== o.lines.length || lines.some((l, i) => l.qty !== o.lines.find((x) => x.id === l.id).qty);
-    try { await poUpdate(o.id, { status: "sent", vendor: vu, vendorName: vName(vu), terms: (S.gro.vendors[vu] || {}).terms || "COD", lines, estTotal: poTotal(lines), approval: { by: S.uid, byName: me().name || "", at: nowIso(), note, changed }, _note: (changed ? "Quantities changed. " : "") + note }, "Approved order and sent to vendor"); notify(o.id, "new"); notify(o.id, "approved"); toast(`Approved — ${o.no} sent to ${vName(vu)}`); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
+    try { await poUpdate(o.id, { status: "sent", vendor: vu, vendorName: vName(vu), terms: (S.gro.vendors[vu] || {}).terms || "COD", lines, estTotal: poTotal(lines), approval: { by: S.uid, byName: me().name || "", at: nowIso(), note, changed }, _note: (changed ? "Quantities changed. " : "") + note }, "Approved order and sent to vendor"); lsSet("dr:ap:" + o.id, null); notify(o.id, "new"); notify(o.id, "approved"); toast(`Approved — ${o.no} sent to ${vName(vu)}`); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
   ACT.poReject = async () => { const o = S.gro.orders[S.openPO]; const note = String(S.f.f_apNote || "").trim(); if (!note) return toast("Write why you're returning it.");
-    try { await poUpdate(o.id, { status: "rejected", approval: { by: S.uid, byName: me().name || "", at: nowIso(), note }, _note: note }, "Returned order to orderer", "rejected"); toast("Returned. They've been emailed."); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
+    try { await poUpdate(o.id, { status: "rejected", approval: { by: S.uid, byName: me().name || "", at: nowIso(), note }, _note: note }, "Returned order to orderer", "rejected"); lsSet("dr:ap:" + o.id, null); toast("Returned. They've been emailed."); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
   ACT.poReceive = async (el) => { const ok = el.dataset.ok === "1"; const note = String(S.f.f_rcvNote || "").trim(); if (!ok && !note) return toast("Write what the problem is."); const id = S.openPO;
     try { await poUpdate(id, { status: ok ? "received" : "issue", receive: { at: nowIso(), by: S.uid, byName: me().name || "", ok, note }, _note: note }, ok ? "Confirmed delivery received" : "Reported a delivery problem", ok ? "received" : "issue");
       if (ok) { try { await addToStock(S.gro.orders[id]); } catch (_) { toast("Received, but the stock couldn't be updated."); } }
