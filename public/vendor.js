@@ -44,11 +44,11 @@
     const wait = os.filter((o) => o.status === "delivered");
     const done = os.filter((o) => ["received", "cancelled"].includes(o.status)).reverse().slice(0, 40);
     const card = (o) => `<button class="item" data-act="vOpen" data-id="${esc(o.id)}" style="text-align:left;width:100%"><div class="av" style="font-size:.75rem">${o.deliverOn === tm ? "ESOK" : o.deliverOn === t ? "HARI INI" : esc(fmtD(o.deliverOn).split(" ").slice(0, 2).join(" "))}</div>
-      <div style="flex:1;min-width:0"><b>${esc(o.no)}</b><div class="small muted">Deliver ${fmtD(o.deliverOn)} · ${(o.lines || []).length} items · from ${esc(o.byName || "Dapur Rajawali")}</div></div>
+      <div style="flex:1;min-width:0"><b>${esc(o.no)}</b><div class="small muted">Deliver ${fmtD(o.deliverOn)} · ${(o.lines || []).length} item${(o.lines || []).length === 1 ? "" : "s"} · from ${esc(o.byName || "Dapur Rajawali")}</div></div>
       <div style="text-align:right">${stChip(o.status)}${payChip(o)}<div class="small num">${RM(o.supply ? o.supply.total : o.estTotal)}</div></div></button>`;
     const tmList = todo.filter((o) => o.deliverOn === tm);
     return `${tmList.length ? `<div class="banner info"><div><b class="t">To deliver tomorrow (${fmtD(tm)}): ${tmList.length} order${tmList.length > 1 ? "s" : ""}</b><span class="small">${esc(tmList.map((o) => o.no).join(", "))}</span></div></div>` : ""}
-      <div class="card"><h3>To do</h3><p class="small muted">Accept new orders, then after delivering, record what you actually supplied. If anything is different from the order (item, quantity or price), you must upload the receipt.</p><div class="list">${todo.map(card).join("") || `<div class="empty">Nothing to deliver right now.</div>`}</div></div>
+      <div class="card"><h3>To do</h3><p class="small muted">1. Open a new order and press <b>Accept</b>. 2. After delivering, press <b>Deliver</b>: confirm the quantity of each item (or correct it), key in the amount, and add photos of the goods and the receipt.</p><div class="list">${todo.map(card).join("") || `<div class="empty">Nothing to deliver right now.</div>`}</div></div>
       ${wait.length ? `<div class="card"><h3>Delivered — waiting for Dapur Rajawali to check</h3><div class="list">${wait.map(card).join("")}</div></div>` : ""}
       <div class="card"><h3>Past orders</h3><div class="list">${done.map(card).join("") || `<div class="empty">No past orders yet.</div>`}</div></div>`;
   }
@@ -71,7 +71,7 @@
       ${payable(o) ? `<div class="card" style="background:var(--sunk);gap:6px"><div class="row between"><h3>Payment</h3>${payChip(o)}</div>${isPaid(o) ? `<p class="small">${RM(o.payment.amount)} paid on ${fmtD(o.payment.date)} by ${esc(o.payment.method || "")}${o.payment.ref ? ` · ref ${esc(o.payment.ref)}` : ""}</p><div><button class="btn sm" data-act="viewFile" data-id="${esc(o.payment.receipt.id)}" data-name="Payment receipt ${esc(o.no)}" data-type="${esc(o.payment.receipt.type || "")}">View payment receipt</button></div>` : `<p class="small muted">Payment terms ${esc(VD().termName(o.terms || (V.prof || {}).terms))}. You'll get an email with the receipt when Dapur Rajawali pays.</p>`}</div>` : ""}
       <div class="row" style="gap:8px;flex-wrap:wrap">
         ${st === "sent" ? `<button class="btn gold" data-act="vAccept">Accept order</button>` : ""}
-        ${["sent", "accepted", "issue"].includes(st) ? `<button class="btn ${st === "sent" ? "" : "gold"}" data-act="vDeliver">${st === "issue" ? "Update delivery record" : "Record delivery"}</button>` : ""}
+        ${["sent", "accepted", "issue"].includes(st) ? `<button class="btn ${st === "sent" ? "" : "gold"}" data-act="vDeliver">${st === "issue" ? "Update delivery" : "Deliver"}</button>` : ""}
         ${st === "delivered" ? `<button class="btn ghost" data-act="vDeliver">Correct my delivery record</button>` : ""}
       </div>
       <details><summary class="small">History</summary>${(o.history || []).slice().reverse().map((h) => `<div class="small">${fmtDT(h.at)} · <b>${esc(h.action)}</b>${h.who ? ` · ${esc(h.who)}` : ""}${h.note ? ` — “${esc(h.note)}”` : ""}</div>`).join("")}</details>`;

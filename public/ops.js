@@ -2,6 +2,8 @@
    Loaded after the main app script; uses the app's helpers (S, ACT, ADMIN, esc, RM, openModal…). */
 (function () {
   "use strict";
+  // list rows used by Groceries and the supplier portal
+  try { const st = document.createElement("style"); st.textContent = `button.item{display:flex;gap:12px;align-items:center;width:100%;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px 14px;cursor:pointer;font:inherit;text-align:left;margin-bottom:8px}button.item:hover{border-color:var(--gold)}button.item .av{flex:none}button.item .small.muted{color:var(--muted)}`; document.head.appendChild(st); } catch (_) {}
   const me = () => window.__drMe || {};
   const sbc = () => window.__sb;
   const lvlOf = (m, role) => { if (!m || m.status !== "approved" || m.role === "vendor") return 0; if (m.role === "super") return 3; if (m.gro_access === "none") return 0; const g = m.gro_access === "manage" ? 3 : m.gro_access === "order" || m.can_order ? 2 : m.gro_access === "view" ? 1 : 0; return g || (/head of chef/i.test(role || "") ? 2 : 0); };
