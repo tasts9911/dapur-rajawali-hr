@@ -133,7 +133,7 @@
     return h; }
   document.addEventListener("input", (e) => { const t = e.target; if (!t.dataset || !t.dataset.pick) return; const box = t.parentElement.querySelector(".pick-list"); if (box) box.innerHTML = t.value.trim() ? pickListHtml(t.dataset.pick, t.dataset.i, t.value) : ""; });
   ACT.pickItem = (el) => { const { ctx, i, id } = el.dataset;
-    if (ctx === "po") { const l = S.f.po.lines[+i]; if (S.f.po.lines.some((x, k) => k !== +i && x.item === id)) return toast("That item is already in this order — change its quantity instead."); l.item = id; drawModal(); }
+    if (ctx === "po") { const l = S.f.po.lines[+i]; if (S.f.po.lines.some((x, k) => k !== +i && x.item === id)) return toast("That item is already in this order — change its quantity instead."); l.item = id; delete l.unit; drawModal(); }
     else if (ctx === "stock") { S.stockAdd = Array.from(new Set([...(S.stockAdd || []), id])); render(); } };
   ACT.pickNew = (el) => { const l = S.f.po.lines[+el.dataset.i]; const q = el.dataset.q.trim(); l.item = "__new"; l.nname = q.replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()); l.ncat = "O"; l.nunit = "kg"; l.sure = false; drawModal(); };
 
@@ -224,7 +224,7 @@
   /* ---- new / edit order ---- */
   ACT.poNew = () => { if (!canOrder()) return;
     S.f = { po: { vendor: "", date: tomorrow(), lines: [{ item: "", qty: "" }], note: "" } }; openModal(poForm); };
-  ACT.poEdit = (el) => { const o = S.gro.orders[el.dataset.id]; S.f = { po: { editId: o.id, vendor: o.vendor, date: o.deliverOn, note: o.note || "", lines: o.lines.map((l) => ({ item: l.id, qty: l.qty, have: l.stockNow })) } }; openModal(poForm); };
+  ACT.poEdit = (el) => { const o = S.gro.orders[el.dataset.id]; S.f = { po: { editId: o.id, vendor: o.vendor, date: o.deliverOn, note: o.note || "", lines: o.lines.map((l) => ({ item: l.id, qty: l.qty, have: l.stockNow, unit: l.unit })) } }; openModal(poForm); };
   function poForm() {
     const p = S.f.po; const vs = activeVendors(); const mgr = canManage();
     const lines = p.lines.map((l, i) => {
@@ -235,7 +235,7 @@
           <td style="width:84px"><input data-po="have" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.have ?? "")}" style="width:100%" placeholder="Have now"></td><td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Order"></td>${mgr ? `<td class="r small muted">vendor sets price</td>` : ""}<td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }
       if (!l.item) return `<tr><td colspan="${mgr ? 6 : 5}">${pickBox("po", i)}</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`;
       const it = item(l.item); const pr = p.vendor ? priceFor(p.vendor, l.item) : { price: (it && it.per) || 0, src: "target" }; const amt = (+l.qty || 0) * pr.price;
-      return `<tr><td colspan="2"><b>${esc(it ? it.name : l.item)}</b> <a href="#" class="tiny" data-act="poBackToList" data-i="${i}">change</a>${it ? lastLine(it.id, p.vendor) : ""}</td><td class="small">${it ? esc(it.unit) : ""}</td>
+      return `<tr><td colspan="2"><b>${esc(it ? it.name : l.item)}</b> <a href="#" class="tiny" data-act="poBackToList" data-i="${i}">change</a>${it ? lastLine(it.id, p.vendor) : ""}</td><td class="small">${it ? `<select data-po="unit" data-i="${i}" aria-label="Unit" style="min-width:70px">${unitOpts(l.unit || it.unit)}</select>` : ""}</td>
         <td style="width:84px"><input data-po="have" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.have ?? "")}" style="width:100%" placeholder="Have now"></td><td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Order"></td>
         ${mgr ? `<td class="r num small">${pr.price ? RM(pr.price) : "—"}${pr.src === "target" && pr.price ? '<div class="tiny muted">target</div>' : ""}${amt ? `<div class="tiny">${RM(amt)}</div>` : ""}</td>` : ""}<td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }).join("");
     const est = p.lines.reduce((n, l) => n + (l.item && l.item !== "__new" ? (+l.qty || 0) * (p.vendor ? priceFor(p.vendor, l.item).price : (item(l.item) || {}).per || 0) : 0), 0);
@@ -269,7 +269,7 @@
         if (similarItems(name).length && !l.sure) return toast(`“${name}” looks like an item already in the list. Pick it, or tick “It's a different item”.`);
         const it = { id: "c" + Date.now().toString(36) + fresh.length, name: name.replace(/\b\w/g, (c) => c.toUpperCase()), unit: l.nunit || "kg", cat: l.ncat || "O", packQty: 1, packPrice: null }; fresh.push(it);
         lines.push({ id: it.id, name: it.name, unit: it.unit, qty: r2(l.qty), stockNow: r2(l.have), price: 0 }); continue; }
-      const it = item(l.item); lines.push({ id: l.item, name: it.name, unit: it.unit, qty: r2(l.qty), stockNow: r2(l.have), price: r2(priceFor(p.vendor, l.item).price) }); }
+      const it = item(l.item); lines.push({ id: l.item, name: it.name, unit: l.unit || it.unit, qty: r2(l.qty), stockNow: r2(l.have), price: r2(priceFor(p.vendor, l.item).price) }); }
     if (!lines.length) return toast("Add at least one item with a quantity.");
     if (new Set(lines.map((l) => l.id)).size !== lines.length) return toast("The same item is in the order twice — put it on one row.");
     const v = S.gro.vendors[p.vendor] || {}; const mgr = canManage(); const who = me().name || (S.me && S.me.name) || "";
