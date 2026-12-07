@@ -195,7 +195,7 @@
     const cnt = (s) => all.filter((o) => o.status === s).length;
     const f = S.f.f_poF || (canManage() && cnt("review") ? "review" : "open"); const vf = S.f.f_poV || "";
     const list = all.filter((o) => (f === "all" || (f === "open" ? !["received", "cancelled"].includes(o.status) : o.status === f)) && (!vf || o.vendor === vf));
-    return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${[["open", "Open"], ["review", `To approve (${cnt("review")})`], ["sent", `At vendor (${cnt("sent") + cnt("accepted")})`], ["delivered", `To check (${cnt("delivered")})`], ["issue", `Problems (${cnt("issue")})`], ["received", "Received"], ["all", "All"]].map(([k, l]) => `<button class="btn sm ${f === k ? "gold" : "ghost"}" data-act="poFilter" data-k="${k}">${l}</button>`).join("")}</div>
+    return `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">${[["open", "Open"], ["review", `${canManage() ? "To approve" : "Waiting for approval"} (${cnt("review")})`], ["sent", `At vendor (${cnt("sent") + cnt("accepted")})`], ["delivered", `To check (${cnt("delivered")})`], ["issue", `Problems (${cnt("issue")})`], ["received", "Received"], ["all", "All"]].map(([k, l]) => `<button class="btn sm ${f === k ? "gold" : "ghost"}" data-act="poFilter" data-k="${k}">${l}</button>`).join("")}</div>
       ${Object.keys(S.gro.vendors).length > 1 ? `<div class="form" style="margin-top:6px">${sel("f_poV", "Vendor", [["", "All vendors"], ...Object.values(S.gro.vendors).map((v) => [v.uid, v.bizName || v.name])], "", { attrs: "data-rerender" })}</div>` : ""}
       <div class="list" style="margin-top:8px">${list.map(orderCard).join("") || `<div class="empty">No orders here.</div>`}</div>`;
   }
@@ -204,7 +204,7 @@
     const t = tomorrow(); const all = Object.values(S.gro.orders); const tm = all.filter((o) => o.deliverOn === t && !["cancelled", "rejected"].includes(o.status));
     const mine = all.filter((o) => o.by === S.uid).sort((a, b) => (b.updatedAt || b.createdAt || "").localeCompare(a.updatedAt || a.createdAt || ""))[0]; const st = stockState();
     const lastH = mine && (mine.history || []).slice(-1)[0];
-    return `<div class="card"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><h2>Groceries</h2><p class="small muted">Order for the next day (checking the stock of each item you order), the owner approves, the vendor is notified and delivers, and records what was actually supplied with a receipt.</p></div>${canOrder() ? `<button class="btn gold" data-act="poNew">+ New order</button>` : `<span class="chip">${esc(LEVEL_NAME[groLevel()])}</span>`}</div>
+    return `<div class="card"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><h2>Groceries</h2><p class="small muted">Order for the next day (checking the stock of each item you order), the owner approves, the vendor is notified and delivers, and records what was actually supplied${showPrice() ? " with a receipt" : ""}.</p></div>${canOrder() ? `<button class="btn gold" data-act="poNew">+ New order</button>` : `<span class="chip">${esc(LEVEL_NAME[groLevel()])}</span>`}</div>
       ${mine ? `<button class="item" data-act="poOpen" data-id="${esc(mine.id)}" style="text-align:left;width:100%;background:var(--sunk)"><div style="flex:1"><span class="tiny muted">YOUR LAST ORDER</span><div><b>${esc(mine.no)}</b> · ${esc(vLabel(mine))} · deliver ${fmtD(mine.deliverOn)}</div><div class="small muted">${lastH ? `${esc(lastH.action)} · ${fmtDT(lastH.at)}${lastH.who ? " · " + esc(lastH.who) : ""}${lastH.note ? ` — “${esc(lastH.note)}”` : ""}` : ""}</div></div>${stChip(mine.status)}</button>` : ""}
       <div class="grid3"><div class="stat"><span class="v num">${tm.length}</span><span class="l">For tomorrow (${fmtD(t)})</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "review").length}</span><span class="l">Waiting for approval</span></div><div class="stat"><span class="v num">${all.filter((o) => o.status === "delivered" || o.status === "issue").length}</span><span class="l">Delivered — check / problems</span></div></div>
       </div>`;
@@ -214,8 +214,8 @@
   function groBody() {
     startGro(); if (!S.gro.ready) return `<div class="loader">Loading groceries…</div>`;
     const t = S.groTab || "orders"; const st = stockState();
-    const tabs = [["orders", "Orders"], ["stock", "Stock"]].concat(showPrice() ? [["spend", "Spending"], ["items", "Items & prices"]] : []); if (me().role === "super") tabs.push(["access", "Access"]);
-    const body = t === "stock" ? stockView() : t === "spend" && showPrice() ? spendView() : t === "items" && showPrice() ? itemsView() : t === "access" ? accessView() : ordersBlock();
+    const tabs = [["orders", "Orders"], ["stock", "Stock"]].concat(showPrice() ? [["spend", "Spending"], ["items", "Items & prices"]] : []); if (me().role === "super" && !S.viewAs) tabs.push(["access", "Access"]);
+    const body = t === "stock" ? stockView() : t === "spend" && showPrice() ? spendView() : t === "items" && showPrice() ? itemsView() : t === "access" && me().role === "super" && !S.viewAs ? accessView() : ordersBlock();
     return groHeader() + `<div class="card">${subTabs("groTab", t, tabs)}${body}</div>`;
   }
   function groStaffView() { return groBody(); }
