@@ -100,6 +100,8 @@
   const vLabel = (o) => o.vendorName || (o.vendor ? vName(o.vendor) : "Vendor not chosen yet");
   const vName = (u) => { const v = S.gro.vendors[u] || {}; return v.bizName || v.name || "Vendor"; };
   const priceFor = (vu, id) => { const p = (S.gro.prices[vu] || {})[id]; if (p && p.price > 0) return { price: +p.price, src: "vendor" }; const it = item(id); return { price: it && it.per ? it.per : 0, src: "target" }; };
+  // price written on a purchase order = the vendor's own price only (never our target price); first orders go out without a price
+  const vendorPrice = (vu, id) => { const p = (S.gro.prices[vu] || {})[id]; return p && p.price > 0 ? r2(p.price) : 0; };
   const poTotal = (lines) => r2((lines || []).reduce((n, l) => n + (+l.qty || 0) * (+l.price || 0), 0));
   const stChip = (s) => `<span class="chip ${(ST[s] || ["", ""])[1]}">${(ST[s] || [s])[0]}</span>`;
   const activeVendors = () => Object.values(S.gro.vendors).filter((v) => v.active !== false);
@@ -293,11 +295,11 @@
     for (const l of p.lines) { if (!l.item) continue; if (!(+l.qty > 0)) return toast("Enter a quantity for every item, or remove the row.");
       if (l.have === undefined || l.have === null || String(l.have).trim() === "" || isNaN(+l.have) || +l.have < 0) { const nm = l.item === "__new" ? l.nname : (item(l.item) || {}).name; return toast(`Check the stock first: how much ${nm || "of each item"} do you have now? (0 if none)`); }
       if (l.item === "__new") { const name = String(l.nname || "").trim().replace(/\s+/g, " "); if (!name) return toast("Type the name of the new item, or remove that row.");
-        const same = S.gro.items.find((i) => squash(i.name) === squash(name)); if (same) { lines.push({ id: same.id, name: same.name, unit: same.unit, qty: r2(l.qty), stockNow: r2(l.have), price: r2(priceFor(p.vendor, same.id).price) }); continue; }
+        const same = S.gro.items.find((i) => squash(i.name) === squash(name)); if (same) { lines.push({ id: same.id, name: same.name, unit: same.unit, qty: r2(l.qty), stockNow: r2(l.have), price: vendorPrice(p.vendor, same.id) }); continue; }
         if (similarItems(name).length && !l.sure) return toast(`“${name}” looks like an item already in the list. Pick it, or tick “It's a different item”.`);
         const it = { id: "c" + Date.now().toString(36) + fresh.length, name: name.replace(/\b\w/g, (c) => c.toUpperCase()), unit: l.nunit || "kg", cat: l.ncat || "O", packQty: 1, packPrice: null }; fresh.push(it);
         lines.push({ id: it.id, name: it.name, unit: it.unit, qty: r2(l.qty), stockNow: r2(l.have), price: 0 }); continue; }
-      const it = item(l.item); lines.push({ id: l.item, name: it.name, unit: l.unit || it.unit, qty: r2(l.qty), stockNow: r2(l.have), price: r2(priceFor(p.vendor, l.item).price) }); }
+      const it = item(l.item); lines.push({ id: l.item, name: it.name, unit: l.unit || it.unit, qty: r2(l.qty), stockNow: r2(l.have), price: vendorPrice(p.vendor, l.item) }); }
     if (!lines.length) return toast("Add at least one item with a quantity.");
     if (new Set(lines.map((l) => l.id)).size !== lines.length) return toast("The same item is in the order twice — put it on one row.");
     const v = S.gro.vendors[p.vendor] || {}; const mgr = canManage(); const who = me().name || (S.me && S.me.name) || "";
@@ -374,7 +376,7 @@
       if (nm !== l.name || un !== l.unit) { patches[l.id] = { ...(nm !== l.name ? { name: nm } : {}), ...(un !== l.unit ? { unit: un } : {}) }; renamed.push(`${l.name} → ${nm} (${un})`); }
       const qty = r2(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty); if (!(qty > 0)) continue;
       const vu = S.f.apSplit ? S.f["apv_" + i] || def : def; if (!vu) return { error: S.f.apSplit ? `Choose a vendor for ${nm}.` : "Choose the vendor." };
-      (groups[vu] = groups[vu] || []).push({ ...l, name: nm, unit: un, qty, price: r2(priceFor(vu, l.id).price) }); }
+      (groups[vu] = groups[vu] || []).push({ ...l, name: nm, unit: un, qty, price: vendorPrice(vu, l.id) }); }
     const list = Object.entries(groups).map(([vu, lines]) => ({ vu, lines, total: poTotal(lines) }));
     if (!list.length) return { error: "All quantities are 0 — return or cancel the order instead." };
     const keep = list.findIndex((g) => g.vu === o.vendor); if (keep > 0) list.unshift(list.splice(keep, 1)[0]); // original PO number goes to the first vendor
@@ -387,7 +389,7 @@
       ${p.list.map((g, k) => { const v = S.gro.vendors[g.vu] || {}; return `<div class="card" style="background:var(--sunk);gap:6px"><div class="row between" style="flex-wrap:wrap;gap:6px"><div><b>${k === 0 ? esc(o.no) : `${esc(o.no)}-${k + 1}`}</b> → <b>${esc(vName(g.vu))}</b><div class="tiny muted">Email to ${esc(v.email || v.loginEmail || "vendor's registered email")} · terms ${esc(VD().termName(v.terms))}${v.phone ? " · " + esc(v.phone) : ""}</div></div><b class="num">${RM(g.total)}</b></div>
         <div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>${g.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="r num">${l.qty} ${esc(l.unit)}</td><td class="r num">${l.price ? RM(l.price) : "—"}</td><td class="r num">${RM(l.qty * l.price)}</td></tr>`).join("")}</tbody></table></div></div>`; }).join("")}
       ${p.renamed.length ? `<p class="small">Item list will be updated: ${esc(p.renamed.join("; "))}</p>` : ""}${note ? `<p class="small"><b>Note:</b> ${esc(note)}</p>` : ""}
-      <div class="row between"><b>Total ${RM(grand)}</b><span class="tiny muted">Prices are estimates from each vendor's price list; the vendor confirms the actual amount on delivery.</span></div>
+      <div class="row between"><b>Total ${RM(grand)}</b><span class="tiny muted">Only the vendor's own prices are sent. Items with "—" go without a price — the vendor keys in the amount on delivery and that becomes their price for next time.</span></div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poConfirmSend" ${S.busy ? "disabled" : ""}>✓ Confirm & send to ${many ? p.list.length + " vendors" : esc(vName(p.list[0].vu))}</button><button class="btn ghost" data-act="poConfirmBack">Back to edit</button></div>`; }
   ACT.poConfirmSend = async () => { const o = S.gro.orders[S.openPO]; const p = apPlan(o); if (p.error) return toast(p.error); const note = String(S.f.f_apNote || "").trim(); const who = me().name || "";
     S.busy = true; drawModal();
