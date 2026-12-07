@@ -4,7 +4,8 @@
   "use strict";
   const me = () => window.__drMe || {};
   const sbc = () => window.__sb;
-  const groLevel = () => { const m = me(); if (S.viewAs || m.status !== "approved" || m.role === "vendor") return 0; if (m.role === "super") return 3; return m.gro_access === "manage" ? 3 : m.gro_access === "order" || m.can_order ? 2 : m.gro_access === "view" ? 1 : 0; };
+  const lvlOf = (m, role) => { if (!m || m.status !== "approved" || m.role === "vendor") return 0; if (m.role === "super") return 3; if (m.gro_access === "none") return 0; const g = m.gro_access === "manage" ? 3 : m.gro_access === "order" || m.can_order ? 2 : m.gro_access === "view" ? 1 : 0; return g || (/head of chef/i.test(role || "") ? 2 : 0); };
+  const groLevel = () => (S.viewAs ? S.viewAs.lvl || 0 : lvlOf(me(), S.myHr && S.myHr.role));
   const canView = () => groLevel() >= 1, canOrder = () => groLevel() >= 2, canManage = () => groLevel() >= 3;
   const nowIso = () => new Date().toISOString();
   const rid = (n = 6) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
@@ -65,7 +66,8 @@
   /* ======================= VIEW AS STAFF ======================= */
   const STAFF_SUBS = ["mySelf", "myHr", "myAtt", "myAttPrev", "myLeave", "myPay"];
   function restartStaffSubs() { STAFF_SUBS.forEach((k) => { try { unsub(k); } catch (_) {} }); S.mySelf = undefined; S.myHr = undefined; S.myAtt = {}; S.myLeave = []; S.myPay = []; S.myLogs = null; startStaffSubs(); }
-  ACT.viewAs = (el) => { const u = (el && el.dataset.uid) || (el && el.dataset.pick === "1" ? S.f.f_viewAsU : "") || S.openStaff; if (!u) return toast("Choose a staff member first."); closeModal(); S.viewAs = { own: S.viewAs ? S.viewAs.own : S.uid, uid: u }; S.uid = u; window.__drReadOnly = true; restartStaffSubs(); S.mode = "staff"; S.stab = "clock"; S.f = {}; render(); window.scrollTo(0, 0); };
+  ACT.viewAs = (el) => { const u = (el && el.dataset.uid) || (el && el.dataset.pick === "1" ? S.f.f_viewAsU : "") || S.openStaff; if (!u) return toast("Choose a staff member first.");
+    sbc().from("members").select("status,role,gro_access,can_order").eq("app_uid", u).maybeSingle().then(({ data }) => { if (S.viewAs && S.viewAs.uid === u) { S.viewAs.lvl = lvlOf(data, (S.hr[u] || {}).role); render(); } }); closeModal(); S.viewAs = { own: S.viewAs ? S.viewAs.own : S.uid, uid: u }; S.uid = u; window.__drReadOnly = true; restartStaffSubs(); S.mode = "staff"; S.stab = "clock"; S.f = {}; render(); window.scrollTo(0, 0); };
   ACT.exitViewAs = () => { if (!S.viewAs) return; S.uid = S.viewAs.own; S.viewAs = null; window.__drReadOnly = false; restartStaffSubs(); S.mode = "admin"; S.f = {}; render(); };
   const _toggleMode = ACT.toggleMode; ACT.toggleMode = (el) => { if (S.viewAs) return ACT.exitViewAs(); return _toggleMode(el); };
   const _staffSheet = staffSheet;
@@ -92,6 +94,7 @@
     if (canManage()) loadVendRegs();
   }
   const item = (id) => S.gro.items.find((i) => i.id === id);
+  const showPrice = () => canManage();
   const vLabel = (o) => o.vendorName || (o.vendor ? vName(o.vendor) : "Vendor not chosen yet");
   const vName = (u) => { const v = S.gro.vendors[u] || {}; return v.bizName || v.name || "Vendor"; };
   const priceFor = (vu, id) => { const p = (S.gro.prices[vu] || {})[id]; if (p && p.price > 0) return { price: +p.price, src: "vendor" }; const it = item(id); return { price: it && it.per ? it.per : 0, src: "target" }; };
@@ -108,8 +111,9 @@
     const it = item(id); return lb || (it && it.last ? { ...it.last, v: "Groceries Log" } : null); }
   function lastLine(id, vu) { const it = item(id); const bits = []; const st = ((S.gro.stock || {}).items || {})[id];
     if (st && st.qty != null) bits.push(`in stock ${r2(st.qty)} ${esc((it && it.unit) || "")}`);
-    const vp = vu && (S.gro.prices[vu] || {})[id]; if (vp && vp.price > 0 && vp.at) bits.push(`vendor price RM ${(+vp.price).toFixed(2)} (${mmm(vp.at)})`);
-    const lb = lastBought(id); if (lb) bits.push(`last bought RM ${(+lb.price).toFixed(2)}/${esc(lb.unit || (it && it.unit) || "")} (${mmm(lb.at)})`);
+    const vp = vu && (S.gro.prices[vu] || {})[id]; if (showPrice() && vp && vp.price > 0 && vp.at) bits.push(`vendor price RM ${(+vp.price).toFixed(2)} (${mmm(vp.at)})`);
+    const lb = lastBought(id); if (lb && showPrice()) bits.push(`last bought RM ${(+lb.price).toFixed(2)}/${esc(lb.unit || (it && it.unit) || "")} (${mmm(lb.at)})`);
+    const lbx = st && st.lastBuy; if (lbx && !showPrice()) bits.push(`last delivered ${r2(lbx.qty)} ${esc(lbx.unit || (it && it.unit) || "")} on ${fmtD(lbx.at)}`);
     return bits.length ? `<div class="tiny muted">${bits.join(" · ")}</div>` : ""; }
   async function notify(id, event) { try { const r = await sbc().functions.invoke("send-mail", { body: { kind: "po_event", id, event } }); if (r.error) throw r.error; } catch (_) { toast("Saved. The email notification didn't send."); } }
 
@@ -150,20 +154,21 @@
       const cur = S.f["stk_" + it.id] !== undefined ? S.f["stk_" + it.id] : r.qty != null ? r.qty : "";
       return `<tr><td>${esc(it.name)}<div class="tiny muted">${esc(CATN[it.cat] || "")}</div></td><td>${esc(it.unit)}</td>
         <td style="width:110px">${can ? `<input type="number" min="0" step="0.01" data-stk="${esc(it.id)}" value="${esc(cur)}" style="width:100%" placeholder="count">` : `<b>${r.qty != null ? r2(r.qty) : "—"}</b>`}${r.countedAt ? `<div class="tiny muted">counted ${fmtD(r.countedAt)}</div>` : ""}${r.addedSinceCount ? `<div class="tiny">+${r2(r.addedSinceCount)} delivered since</div>` : ""}</td>
-        <td class="small">${lb ? `${r2(lb.qty || 0) ? r2(lb.qty) + " " + esc(lb.unit || it.unit) + " @ " : ""}RM ${(+lb.price).toFixed(2)}<div class="tiny muted">${esc(lb.v || lb.vendor || "")} · ${fmtD(lb.at)}</div>` : "—"}</td>
-        <td class="r num">${val ? RM(val) : "—"}</td><td class="r num">${spendM[it.id] ? RM(spendM[it.id]) : "—"}</td></tr>`; }).join("");
+        <td class="small">${r.lastBuy ? `<b>+${r2(r.lastBuy.qty)}</b> ${esc(r.lastBuy.unit || it.unit)}<div class="tiny muted">${fmtD(r.lastBuy.at)}${r.lastBuy.po ? " · " + esc(r.lastBuy.po) : ""}</div>` : "—"}</td>
+        <td class="small">${r.lastOut ? `<b>−${r2(r.lastOut.qty)}</b> ${esc(it.unit)}<div class="tiny muted">${fmtD(r.lastOut.from)} → ${fmtD(r.lastOut.to)}</div>` : "—"}</td>
+        ${showPrice() ? `<td class="small">${lb ? `RM ${(+lb.price).toFixed(2)}<div class="tiny muted">${esc(lb.v || lb.vendor || "")} · ${fmtD(lb.at)}</div>` : "—"}</td><td class="r num">${val ? RM(val) : "—"}</td><td class="r num">${spendM[it.id] ? RM(spendM[it.id]) : "—"}</td>` : ""}</tr>`; }).join("");
     return `<div class="card" style="gap:8px;margin-top:8px;background:var(--sunk)"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><b>Stock</b><div class="small muted">Each time you order an item, the order form asks how much of that item you have now — only the items you're ordering. You can also update everything here any time${s.lastCountAt ? ` (last full update ${fmtDT(s.lastCountAt)}${s.lastCountByName ? " by " + esc(s.lastCountByName) : ""})` : ""}.</div></div></div>
-      <p class="tiny muted">Deliveries you confirm as received are added to the stock automatically, with the date and price of the last purchase.</p></div>
+      <p class="tiny muted"><b>Last in</b> = the last delivery received (added to stock automatically). <b>Used (out)</b> = how much was used between the last two stock checks.</p></div>
       ${can ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px"><div style="flex:1;min-width:220px">${pickBox("stock", 0, "Add an item to the stock list — type e.g. bawang")}</div></div>` : ""}
-      <div class="tw"><table class="t"><thead><tr><th>Item</th><th>Unit</th><th>In stock</th><th>Last purchased</th><th class="r">Value</th><th class="r">Spent ${esc(monthName(m).split(" ")[0])}</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="muted">No items in the stock list yet.${can ? " Add the items you keep in the kitchen above, then count them." : ""}</td></tr>`}</tbody>
-      ${rows ? `<tfoot><tr><td colspan="4" class="r"><b>Stock value (at last price)</b></td><td class="r num"><b>${RM(totVal)}</b></td><td class="r num"><b>${RM(Object.values(spendM).reduce((a, b) => a + b, 0))}</b></td></tr></tfoot>` : ""}</table></div>
+      <div class="tw"><table class="t"><thead><tr><th>Item</th><th>Unit</th><th>In stock</th><th>Last in</th><th>Used (out)</th>${showPrice() ? `<th>Last price</th><th class="r">Value</th><th class="r">Spent ${esc(monthName(m).split(" ")[0])}</th>` : ""}</tr></thead><tbody>${rows || `<tr><td colspan="8" class="muted">No items in the stock list yet.${can ? " Add the items you keep in the kitchen above, then count them." : ""}</td></tr>`}</tbody>
+      ${rows && showPrice() ? `<tfoot><tr><td colspan="6" class="r"><b>Stock value (at last price)</b></td><td class="r num"><b>${RM(totVal)}</b></td><td class="r num"><b>${RM(Object.values(spendM).reduce((a, b) => a + b, 0))}</b></td></tr></tfoot>` : ""}</table></div>
       ${can && ids.length ? `<div class="row"><button class="btn gold" data-act="stockSave" ${S.busy ? "disabled" : ""}>Save stock</button><span class="small muted">The numbers shown are the current stock (last check + deliveries received). Change any that are different, enter 0 if none.</span></div>` : ""}
       ${(s.history || []).length ? `<details><summary class="small">Count history</summary>${s.history.slice().reverse().slice(0, 30).map((h) => `<div class="small">${fmtDT(h.at)} · ${esc(h.byName || "")} · ${h.n} items</div>`).join("")}</details>` : ""}`;
   }
   document.addEventListener("input", (e) => { const t = e.target; if (t.dataset && t.dataset.stk) S.f["stk_" + t.dataset.stk] = t.value; });
   ACT.stockSave = async () => { const s = stockOf(); const ids = trackedIds(); const items = { ...(s.items || {}) }; const at = nowIso(); const missing = [];
     for (const id of ids) { const v = S.f["stk_" + id] !== undefined ? S.f["stk_" + id] : (items[id] || {}).qty; if (v === "" || v == null || isNaN(+v)) { missing.push(item(id).name); continue; }
-      items[id] = { ...(items[id] || {}), qty: r2(v), countedAt: at, countedBy: S.uid, addedSinceCount: 0 }; }
+      items[id] = withOut(items[id], r2(v), at); }
     if (missing.length) return toast(`Enter a count for: ${missing.slice(0, 4).join(", ")}${missing.length > 4 ? "…" : ""}`);
     const hist = [...(s.history || []), { at, by: S.uid, byName: me().name || "", n: ids.length }].slice(-120);
     S.busy = true; render();
@@ -172,6 +177,8 @@
       S.gro.stock = { ...s, items, lastCountAt: at, lastCountBy: S.uid, lastCountByName: me().name || "", history: hist };
       ids.forEach((id) => delete S.f["stk_" + id]); S.stockAdd = []; window.__drLog("Checked stock", { detail: `${ids.length} items` }); toast("Stock saved");
  } catch (e) { toast(writeErr(e)); } finally { S.busy = false; render(); } };
+  function withOut(r0, qty, at) { const r = { ...(r0 || {}) }; if (r.qty != null && r.countedAt) { const used = r2(+r.qty - qty); if (used > 0) r.lastOut = { qty: used, from: r.countedAt, to: at }; }
+    return { ...r, qty, countedAt: at, countedBy: S.uid, addedSinceCount: 0 }; }
   async function addToStock(o) { if (o.stockAdded || !o.supply) return; const s = stockOf(); const items = { ...(s.items || {}) };
     o.supply.lines.forEach((l) => { if (!item(l.id)) return; const r = { ...(items[l.id] || {}) }; r.qty = r2((+r.qty || 0) + (+l.qty || 0)); r.addedSinceCount = r2((+r.addedSinceCount || 0) + (+l.qty || 0)); r.lastBuy = { qty: l.qty, price: l.price, unit: l.unit, at: o.deliverOn, po: o.no, vendor: o.vendorName }; items[l.id] = r; });
     await S.db.doc("stock/current").update({ items }); S.gro.stock = { ...s, items }; await S.db.doc("po/" + o.id).update({ stockAdded: true }); o.stockAdded = true; }
@@ -181,7 +188,7 @@
     const sup = o.supply; const tot = sup ? sup.total : o.estTotal;
     return `<button class="item" data-act="poOpen" data-id="${esc(o.id)}" style="text-align:left;width:100%"><div class="av" style="font-size:.8rem">${esc((o.vendorName || "?").slice(0, 2).toUpperCase())}</div>
       <div style="flex:1;min-width:0"><b>${esc(o.no)}</b> · ${esc(vLabel(o))}<div class="small muted">Deliver ${fmtD(o.deliverOn)} · ${(o.lines || []).length} items · by ${esc(o.byName || "")}</div></div>
-      <div style="text-align:right">${stChip(o.status)}${canManage() ? payChip(o) : ""}<div class="small num">${RM(tot || 0)}${sup ? "" : " est."}</div></div></button>`;
+      <div style="text-align:right">${stChip(o.status)}${canManage() ? payChip(o) : ""}${showPrice() ? `<div class="small num">${RM(tot || 0)}${sup ? "" : " est."}</div>` : ""}</div></button>`;
   }
   function ordersBlock() {
     const all = Object.values(S.gro.orders).sort((a, b) => (b.deliverOn || "").localeCompare(a.deliverOn || "") || (b.createdAt || "").localeCompare(a.createdAt || ""));
@@ -207,8 +214,8 @@
   function groBody() {
     startGro(); if (!S.gro.ready) return `<div class="loader">Loading groceries…</div>`;
     const t = S.groTab || "orders"; const st = stockState();
-    const tabs = [["orders", "Orders"], ["stock", "Stock"], ["spend", "Spending"], ["items", "Items & prices"]]; if (me().role === "super") tabs.push(["access", "Access"]);
-    const body = t === "stock" ? stockView() : t === "spend" ? spendView() : t === "items" ? itemsView() : t === "access" ? accessView() : ordersBlock();
+    const tabs = [["orders", "Orders"], ["stock", "Stock"]].concat(showPrice() ? [["spend", "Spending"], ["items", "Items & prices"]] : []); if (me().role === "super") tabs.push(["access", "Access"]);
+    const body = t === "stock" ? stockView() : t === "spend" && showPrice() ? spendView() : t === "items" && showPrice() ? itemsView() : t === "access" ? accessView() : ordersBlock();
     return groHeader() + `<div class="card">${subTabs("groTab", t, tabs)}${body}</div>`;
   }
   function groStaffView() { return groBody(); }
@@ -225,22 +232,22 @@
         return `<tr><td colspan="3"><div class="row" style="gap:6px;flex-wrap:wrap"><input data-po="nname" data-i="${i}" value="${esc(l.nname || "")}" placeholder="New item name" style="flex:2;min-width:140px"><select data-po="nunit" data-i="${i}" style="flex:1;min-width:70px">${UNITS.map((u) => `<option ${u === (l.nunit || "kg") ? "selected" : ""}>${u}</option>`).join("")}</select><select data-po="ncat" data-i="${i}" style="flex:1;min-width:110px">${CAT_LIST().map(([k, n]) => `<option value="${k}" ${k === (l.ncat || "O") ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
           ${sim.length ? `<div class="small" style="margin-top:4px">Similar items already in the list — use one of these if it's the same thing: ${sim.map((x) => `<button type="button" class="btn sm ghost" data-act="pickItem" data-ctx="po" data-i="${i}" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join(" ")}</div><label class="small" style="display:inline-flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" data-po="sure" data-i="${i}" ${l.sure ? "checked" : ""}> It's a different item — add it as new</label>` : `<div class="tiny muted">New item — added to the list when the order is sent.</div>`}
           <div><a href="#" class="tiny" data-act="poBackToList" data-i="${i}">Search the list instead</a></div></td>
-          <td style="width:84px"><input data-po="have" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.have ?? "")}" style="width:100%" placeholder="Have now"></td><td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Order"></td><td class="r small muted">vendor sets price</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }
-      if (!l.item) return `<tr><td colspan="6">${pickBox("po", i)}</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`;
+          <td style="width:84px"><input data-po="have" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.have ?? "")}" style="width:100%" placeholder="Have now"></td><td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Order"></td>${mgr ? `<td class="r small muted">vendor sets price</td>` : ""}<td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }
+      if (!l.item) return `<tr><td colspan="${mgr ? 6 : 5}">${pickBox("po", i)}</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`;
       const it = item(l.item); const pr = p.vendor ? priceFor(p.vendor, l.item) : { price: (it && it.per) || 0, src: "target" }; const amt = (+l.qty || 0) * pr.price;
       return `<tr><td colspan="2"><b>${esc(it ? it.name : l.item)}</b> <a href="#" class="tiny" data-act="poBackToList" data-i="${i}">change</a>${it ? lastLine(it.id, p.vendor) : ""}</td><td class="small">${it ? esc(it.unit) : ""}</td>
         <td style="width:84px"><input data-po="have" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.have ?? "")}" style="width:100%" placeholder="Have now"></td><td style="width:84px"><input data-po="qty" data-i="${i}" type="number" step="0.01" min="0" value="${esc(l.qty)}" style="width:100%" placeholder="Order"></td>
-        <td class="r num small">${pr.price ? RM(pr.price) : "—"}${pr.src === "target" && pr.price ? '<div class="tiny muted">target</div>' : ""}${amt ? `<div class="tiny">${RM(amt)}</div>` : ""}</td><td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }).join("");
+        ${mgr ? `<td class="r num small">${pr.price ? RM(pr.price) : "—"}${pr.src === "target" && pr.price ? '<div class="tiny muted">target</div>' : ""}${amt ? `<div class="tiny">${RM(amt)}</div>` : ""}</td>` : ""}<td><button class="btn sm ghost" data-act="poDelLine" data-i="${i}" aria-label="Remove">✕</button></td></tr>`; }).join("");
     const est = p.lines.reduce((n, l) => n + (l.item && l.item !== "__new" ? (+l.qty || 0) * (p.vendor ? priceFor(p.vendor, l.item).price : (item(l.item) || {}).per || 0) : 0), 0);
     const v = S.gro.vendors[p.vendor];
     return `<div class="row between"><h2>${p.editId ? "Change order" : "New grocery order"}</h2><button class="btn ghost" data-act="close" aria-label="Close">✕</button></div>
     ${vs.length || !mgr ? "" : `<div class="banner bad"><div><b class="t">No vendors yet</b><span class="small">Vendors register on the website as "Vendor / Supplier" and the owner approves them in the Vendors tab.</span></div></div>`}
     <div class="form">${!mgr ? "" : `<label class="fld"><span>Vendor <b class="req">*</b></span><select data-po="vendor"><option value="">Choose vendor…</option>${vs.map((x) => `<option value="${esc(x.uid)}" ${x.uid === p.vendor ? "selected" : ""}>${esc(x.bizName || x.name)}${x.supplies ? " — " + esc(x.supplies) : ""}</option>`).join("")}</select>${v ? `<span class="tiny muted">Payment terms: ${esc(VD().termName(v.terms))}</span>` : ""}</label>`}
     <label class="fld"><span>Deliver on <b class="req">*</b></span><input type="date" data-po="date" value="${esc(p.date)}" min="${todayStr()}"></label></div>
-    <div class="tw"><table class="t"><thead><tr><th colspan="2">Item</th><th>Unit</th><th>Stock now <b class="req">*</b></th><th>Order qty</th><th class="r">Price / unit</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
+    <div class="tw"><table class="t"><thead><tr><th colspan="2">Item</th><th>Unit</th><th>Stock now <b class="req">*</b></th><th>Order qty</th>${mgr ? '<th class="r">Price / unit</th>' : ""}<th></th></tr></thead><tbody>${lines}</tbody></table></div>
     <div class="row between" style="flex-wrap:wrap;gap:6px"><button class="btn sm" data-act="poAddLine">+ Add item</button><span class="tiny muted"><b>Stock now</b> = how much of that item you have in the kitchen right now (0 if none). Only the items you're ordering need checking.</span></div>
     <label class="fld full"><span>Note (optional)</span><input data-po="note" value="${esc(p.note)}" placeholder="e.g. deliver before 9am, call when outside"></label>
-    <div class="row between"><b>Estimated total ${RM(est)}</b><span class="tiny muted">${mgr ? "As owner, your order goes straight to the vendor." : "The owner approves it first, then it's sent to the vendor."}</span></div>
+    <div class="row between">${mgr ? `<b>Estimated total ${RM(est)}</b>` : "<span></span>"}<span class="tiny muted">${mgr ? "As owner, your order goes straight to the vendor." : "The owner approves it first, then it's sent to the vendor."}</span></div>
     <div class="row"><button class="btn gold" data-act="poSend" ${S.busy ? "disabled" : ""}>${mgr ? "Send order to vendor" : p.editId ? "Send again for approval" : "Submit for approval"}</button><button class="btn ghost" data-act="close">Cancel</button></div>`;
   }
   document.addEventListener("change", (e) => { const t = e.target; if (!t.dataset || !t.dataset.po || !S.f.po) return; const p = S.f.po;
@@ -273,7 +280,7 @@
     delete d.id; if (mgr) d.approval = { by: S.uid, byName: who, at: nowIso(), auto: true };
     S.busy = true; drawModal();
     try { await addItems(fresh); await S.db.doc("po/" + id).set(d); S.gro.orders[id] = { id, ...d };
-      try { const s0 = stockOf(); const items = { ...(s0.items || {}) }; const at = nowIso(); lines.forEach((l) => { items[l.id] = { ...(items[l.id] || {}), qty: l.stockNow, countedAt: at, countedBy: S.uid, countedFor: d.no, addedSinceCount: 0 }; });
+      try { const s0 = stockOf(); const items = { ...(s0.items || {}) }; const at = nowIso(); lines.forEach((l) => { items[l.id] = { ...withOut(items[l.id], l.stockNow, at), countedFor: d.no }; });
         await S.db.doc("stock/current").update({ items }); S.gro.stock = { ...s0, items }; } catch (_) { toast("Order saved, but the stock couldn't be updated."); }
       window.__drLog(action, { detail: `${d.no} · ${d.vendorName} · deliver ${fmtD(d.deliverOn)} · ${RM(d.estTotal)}`, ref: ["po/" + id] });
       if (mgr) { notify(id, "new"); toast(`${d.no} sent to ${d.vendorName}`); } else { notify(id, "review"); toast(`${d.no} submitted for approval. The owner will choose the vendor and approve it.`); }
@@ -289,20 +296,21 @@
     const rows = o.lines.map((l, i) => { const s = byId[l.id]; const dq = s ? s.qty : null, dp = s ? s.price : null; const diff = s ? r2(dq) !== r2(l.qty) || r2(dp) !== r2(l.price) : !!sup;
       const have = l.stockNow != null ? `<div class="tiny muted">had ${l.stockNow} ${esc(l.unit)} when ordered</div>` : "";
       const q = editing ? `<input type="number" min="0" step="0.01" data-apq="${i}" value="${esc(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty)}" style="width:80px"> ${esc(l.unit)}` : `${l.qty} ${esc(l.unit)}`;
+      if (!mgr) return `<tr${diff ? ' style="background:var(--bad-soft,#fde8e6)"' : ""}><td>${esc(l.name)}${have}</td><td class="r num">${q}</td>${sup ? `<td class="r num"><b>${dq == null ? 0 : dq}</b> ${esc(l.unit)}</td>` : ""}</tr>`;
       return `<tr${diff ? ' style="background:var(--bad-soft,#fde8e6)"' : ""}><td>${esc(l.name)}${have}${editing ? lastLine(l.id, o.vendor) : ""}</td><td class="r num">${q}</td><td class="r num">${l.price ? RM(l.price) : "—"}</td>${sup ? `<td class="r num"><b>${dq == null ? 0 : dq}</b></td><td class="r num">${dp == null ? "—" : RM(dp)}</td><td class="r num">${s ? RM(dq * dp) : RM(0)}</td>` : `<td class="r num">${RM(l.qty * l.price)}</td>`}</tr>`; }).join("");
-    const extra = sup ? sup.lines.filter((l) => !o.lines.some((x) => x.id === l.id)).map((l) => `<tr style="background:var(--bad-soft,#fde8e6)"><td>${esc(l.name)} <span class="chip">added by vendor</span></td><td class="r">—</td><td class="r">—</td><td class="r num"><b>${l.qty}</b> ${esc(l.unit || "")}</td><td class="r num">${RM(l.price)}</td><td class="r num">${RM(l.qty * l.price)}</td></tr>`).join("") : "";
+    const extra = sup ? sup.lines.filter((l) => !o.lines.some((x) => x.id === l.id)).map((l) => mgr ? `<tr style="background:var(--bad-soft,#fde8e6)"><td>${esc(l.name)} <span class="chip">added by vendor</span></td><td class="r">—</td><td class="r">—</td><td class="r num"><b>${l.qty}</b> ${esc(l.unit || "")}</td><td class="r num">${RM(l.price)}</td><td class="r num">${RM(l.qty * l.price)}</td></tr>` : `<tr style="background:var(--bad-soft,#fde8e6)"><td>${esc(l.name)} <span class="chip">added by vendor</span></td><td class="r">—</td><td class="r num"><b>${l.qty}</b> ${esc(l.unit || "")}</td></tr>`).join("") : "";
     const pay = o.payment; const ap = o.approval;
     return `<div class="row between"><div><h2>${esc(o.no)}</h2><p class="small muted">${esc(vLabel(o))} · deliver ${fmtD(o.deliverOn)} · ordered by ${esc(o.byName || "")} on ${fmtDT(o.createdAt)} · terms ${esc(VD().termName(termsOf(o)))}</p></div><div class="row">${stChip(st)}<button class="btn ghost" data-act="close" aria-label="Close">✕</button></div></div>
     ${st === "review" && !mgr ? `<div class="banner info"><div><b class="t">Waiting for the owner to approve</b><span class="small">The owner chooses the vendor and approves it; only then is it sent to the vendor. You'll get an email.</span></div></div>` : ""}
     ${st === "rejected" ? `<div class="banner bad"><div><b class="t">Returned by ${esc((ap && ap.byName) || "the owner")}</b><span class="small">${esc((ap && ap.note) || "")}</span></div></div>` : ""}
     ${ap && !ap.auto && st !== "rejected" ? `<p class="small">Approved by <b>${esc(ap.byName || "")}</b> · ${fmtDT(ap.at)}${ap.note ? ` · “${esc(ap.note)}”` : ""}</p>` : ""}
-    ${sup && sup.changed ? `<div class="banner bad"><div><b class="t">Vendor changed the items, quantities or prices</b><span class="small">Rows in red differ from what was ordered. Check the receipt before confirming.</span></div></div>` : ""}
-    <div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Ordered</th><th class="r">Price</th>${sup ? '<th class="r">Delivered</th><th class="r">Vendor price</th><th class="r">Amount</th>' : '<th class="r">Amount</th>'}</tr></thead><tbody>${rows}${extra}</tbody>
-    <tfoot><tr><td colspan="${sup ? 5 : 3}" class="r"><b>${sup ? "Delivered total" : "Estimated total"}</b></td><td class="r num"><b>${RM(sup ? sup.total : o.estTotal)}</b></td></tr>${sup ? `<tr><td colspan="5" class="r small muted">Ordered (estimate)</td><td class="r num small muted">${RM(o.estTotal)}</td></tr>` : ""}</tfoot></table></div>
+    ${sup && sup.changed ? `<div class="banner bad"><div><b class="t">Vendor changed the items, quantities or prices</b><span class="small">Rows in red differ from what was ordered. ${mgr ? "Check the receipt before confirming." : "Check the items before confirming."}</span></div></div>` : ""}
+    ${!mgr ? `<div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Ordered</th>${sup ? '<th class="r">Delivered</th>' : ""}</tr></thead><tbody>${rows}${extra}</tbody></table></div>` : `<div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Ordered</th><th class="r">Price</th>${sup ? '<th class="r">Delivered</th><th class="r">Vendor price</th><th class="r">Amount</th>' : '<th class="r">Amount</th>'}</tr></thead><tbody>${rows}${extra}</tbody>
+    <tfoot><tr><td colspan="${sup ? 5 : 3}" class="r"><b>${sup ? "Delivered total" : "Estimated total"}</b></td><td class="r num"><b>${RM(sup ? sup.total : o.estTotal)}</b></td></tr>${sup ? `<tr><td colspan="5" class="r small muted">Ordered (estimate)</td><td class="r num small muted">${RM(o.estTotal)}</td></tr>` : ""}</tfoot></table></div>`}
     ${o.note ? `<p class="small"><b>Note:</b> ${esc(o.note)}</p>` : ""}
     ${editing ? `<div class="card" style="gap:8px"><h3>Approve this order</h3>${(() => { const vs = activeVendors(); const cur = S.f.apV !== undefined ? S.f.apV : o.vendor || ""; return vs.length ? `<label class="fld"><span>Vendor <b class="req">*</b></span><select data-apv="1"><option value="">Choose vendor…</option>${vs.map((x) => `<option value="${esc(x.uid)}" ${x.uid === cur ? "selected" : ""}>${esc(x.bizName || x.name)}${x.supplies ? " — " + esc(x.supplies) : ""}</option>`).join("")}</select>${cur ? `<span class="tiny muted">Terms ${esc(VD().termName((S.gro.vendors[cur] || {}).terms))} · estimated with this vendor's prices: <b>${RM(o.lines.reduce((n, l, i) => n + (+(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty) || 0) * priceFor(cur, l.id).price, 0))}</b></span>` : ""}</label>` : `<div class="banner bad"><div><b class="t">No approved vendors yet</b><span class="small">Approve a vendor in the Vendors tab first.</span></div></div>`; })()}<p class="small muted">You can change quantities above (0 removes the item). Approving sends it to the vendor by email.</p>${inp("f_apNote", "Note (optional for approve, required to return)", "", { ph: "e.g. reduce ayam, we still have stock" })}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poApprove">Approve & send to vendor</button><button class="btn danger" data-act="poReject">Return to ${esc((o.byName || "orderer").split(" ")[0])}</button></div></div>` : ""}
     ${can && !mgr && o.by === S.uid && ["review", "rejected"].includes(st) ? `<div class="row" style="gap:8px"><button class="btn ${st === "rejected" ? "gold" : ""}" data-act="poEdit" data-id="${esc(o.id)}">Change order</button></div>` : ""}
-    ${sup ? `<div class="card" style="background:var(--sunk);gap:6px"><h3>Vendor's delivery record</h3><p class="small">Recorded ${fmtDT(sup.at)}${sup.note ? ` · “${esc(sup.note)}”` : ""}</p>${sup.receipt ? `<button class="btn sm" data-act="viewFile" data-id="${esc(sup.receipt.id)}" data-name="${esc(sup.receipt.name || "Receipt")}" data-type="${esc(sup.receipt.type || "")}">View vendor's receipt</button>` : `<span class="small muted">No receipt uploaded.</span>`}</div>` : ""}
+    ${sup ? `<div class="card" style="background:var(--sunk);gap:6px"><h3>Vendor's delivery record</h3><p class="small">Recorded ${fmtDT(sup.at)}${sup.note ? ` · “${esc(sup.note)}”` : ""}</p>${sup.receipt && mgr ? `<button class="btn sm" data-act="viewFile" data-id="${esc(sup.receipt.id)}" data-name="${esc(sup.receipt.name || "Receipt")}" data-type="${esc(sup.receipt.type || "")}">View vendor's receipt</button>` : `${mgr ? '<span class="small muted">No receipt uploaded.</span>' : ""}`}</div>` : ""}
     ${o.receive ? `<p class="small"><b>${o.receive.ok ? "Received" : "Problem reported"}</b> by ${esc(o.receive.byName || "")} · ${fmtDT(o.receive.at)}${o.receive.note ? ` · “${esc(o.receive.note)}”` : ""}${o.stockAdded ? " · added to stock" : ""}</p>` : ""}
     ${payable(o) && mgr ? `<div class="card" style="gap:6px"><div class="row between"><h3>Payment</h3>${payChip(o)}</div>${pay && pay.status === "paid" ? `<p class="small">${RM(pay.amount)} paid ${fmtD(pay.date)} by ${esc(pay.method || "")}${pay.ref ? ` · ref ${esc(pay.ref)}` : ""} · recorded by ${esc(pay.byName || "")}</p><div class="row" style="gap:8px"><button class="btn sm" data-act="viewFile" data-id="${esc(pay.receipt.id)}" data-name="Payment receipt ${esc(o.no)}" data-type="${esc(pay.receipt.type || "")}">View payment receipt</button></div>` : `<button class="btn gold sm" data-act="payOpen" data-id="${esc(o.id)}">Record payment</button>`}</div>` : ""}
     ${can && st === "delivered" ? `<div class="card" style="gap:8px"><h3>Check the delivery</h3>${inp("f_rcvNote", "Note (optional, required for a problem)", "", { ph: "e.g. 2kg cili padi short, ayam not fresh" })}<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poReceive" data-ok="1">Confirm received (adds to stock)</button><button class="btn danger" data-act="poReceive" data-ok="0">Report a problem</button></div></div>` : ""}
@@ -429,14 +437,15 @@
   async function loadPeople() { const { data } = await sbc().from("members").select("id,name,email,role,status,gro_access,can_order,app_uid").eq("status", "approved").order("name"); S.groPeople = (data || []).filter((m) => m.role !== "vendor"); softRender(); }
   function accessView() {
     if (!S.groPeople) { loadPeople(); return `<div class="loader">Loading people…</div>`; }
-    const lvl = (m) => (m.role === "super" ? "super" : m.gro_access || (m.can_order ? "order" : ""));
+    const isHoc = (m) => /head of chef/i.test(((S.hr || {})[m.app_uid] || {}).role || "");
+    const lvl = (m) => (m.role === "super" ? "super" : m.gro_access === "none" ? "none" : m.gro_access || (m.can_order ? "order" : isHoc(m) ? "default" : "none"));
     return `<p class="small muted" style="margin-top:8px">Choose who can use Groceries. <b>View</b> = see orders, stock and spending. <b>Order & stock</b> = also count stock and submit orders (they come to you for approval). <b>Manage</b> = also approve orders, vendors and payments. Everyone else can't see Groceries at all.</p>
       <div class="tw"><table class="t"><thead><tr><th>Person</th><th>Role</th><th>Grocery access</th></tr></thead><tbody>${S.groPeople.map((m) => `<tr><td>${esc(m.name || m.email)}<div class="tiny muted">${esc(m.email)}</div></td><td class="small">${esc({ super: "Super Admin", admin: "Admin", head: "Dept Head", staff: "Staff" }[m.role] || m.role)}</td>
-        <td>${lvl(m) === "super" ? `<span class="chip gold">Full (Super Admin)</span>` : `<select data-groacc="${esc(m.id)}">${[["", "No access"], ["view", "View"], ["order", "Order & stock"], ["manage", "Manage"]].map(([k, l]) => `<option value="${k}" ${lvl(m) === k ? "selected" : ""}>${l}</option>`).join("")}</select>`}</td></tr>`).join("")}</tbody></table></div>`;
+        <td>${lvl(m) === "super" ? `<span class="chip gold">Full (Super Admin)</span>` : `<select data-groacc="${esc(m.id)}">${(isHoc(m) && !m.gro_access ? [["default", "Order & stock (Head of Chef default)"]] : []).concat([["none", "No access"], ["view", "View"], ["order", "Order & stock"], ["manage", "Manage"]]).map(([k, l]) => `<option value="${k}" ${lvl(m) === k ? "selected" : ""}>${l}</option>`).join("")}</select>`}</td></tr>`).join("")}</tbody></table></div>`;
   }
   document.addEventListener("change", async (e) => { const t = e.target; if (!t.dataset || !t.dataset.groacc) return; const m = (S.groPeople || []).find((x) => x.id === t.dataset.groacc);
-    const { error } = await sbc().rpc("admin_set_gro_access", { p_id: m.id, p_level: t.value || null }); if (error) { toast(error.message); return loadPeople(); }
-    m.gro_access = t.value || null; m.can_order = ["order", "manage"].includes(t.value); window.__drLog(t.value ? "Shared grocery access" : "Removed grocery access", { about: m.app_uid, aboutName: m.name || m.email, detail: { view: "View", order: "Order & stock", manage: "Manage" }[t.value] || "No access" });
+    if (t.value === "default") return; const { error } = await sbc().rpc("admin_set_gro_access", { p_id: m.id, p_level: t.value }); if (error) { toast(error.message); return loadPeople(); }
+    m.gro_access = t.value; m.can_order = ["order", "manage"].includes(t.value); window.__drLog(t.value !== "none" ? "Shared grocery access" : "Removed grocery access", { about: m.app_uid, aboutName: m.name || m.email, detail: { view: "View", order: "Order & stock", manage: "Manage" }[t.value] || "No access" });
     toast(`${m.name || m.email}: ${{ view: "view only", order: "can count stock and order", manage: "can manage groceries" }[t.value] || "no grocery access"}`); });
 
   /* ======================= WIRING: tabs, staff nav, views ======================= */
@@ -450,11 +459,11 @@
   setInterval(() => { if (canManage() && groStarted && !document.hidden) loadVendRegs(); }, 120000);
   const CART = '<svg viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h11l2-8H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg>';
   const _drawStaffNav = drawStaffNav;
-  drawStaffNav = function () { _drawStaffNav(); if (!canView() || S.viewAs) return; startGro(); $("#bnavIn").insertAdjacentHTML("beforeend", `<button data-act="stab" data-k="order" aria-current="${S.stab === "order"}">${CART}Groceries</button>`); };
+  drawStaffNav = function () { _drawStaffNav(); if (!canView()) return; startGro(); $("#bnavIn").insertAdjacentHTML("beforeend", `<button data-act="stab" data-k="order" aria-current="${S.stab === "order"}">${CART}Groceries</button>`); };
   const _staffView = staffView;
   staffView = function () {
     const banner = S.viewAs ? `<div class="banner info" style="position:sticky;top:0;z-index:5"><div><b class="t">Viewing as ${esc(nameOf(S.viewAs.uid))} — view only</b><span class="small">This is exactly what they see. Buttons won't change anything.</span></div><button class="btn sm gold" data-act="exitViewAs">Exit</button></div>` : "";
-    if (S.stab === "order" && canView() && !S.viewAs) return banner + groStaffView();
+    if (S.stab === "order" && canView()) return banner + groStaffView();
     if (S.isOwner && !S.viewAs && S.mode === "staff") {
       const people = Object.keys(S.self || {}).map((u) => ({ u, n: nameOf(u), st: staffStatus(u) })).sort((a, b) => (isArchived(a.u) ? 1 : 0) - (isArchived(b.u) ? 1 : 0) || a.n.localeCompare(b.n));
       const picker = `<div class="card" style="gap:8px"><h2>See a staff member's view</h2><p class="small muted">Choose anyone who has registered to see their portal exactly as they see it — clock in, leave, pay, contract and profile. View only: nothing can be changed.</p>

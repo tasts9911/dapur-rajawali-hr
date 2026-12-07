@@ -63,7 +63,8 @@ Deno.serve(async (req) => {
       if (!row) return json({ error: "Order not found" }, 404);
       const po = row.data as Record<string, any>;
       const isVendor = me.role === "vendor" && me.app_uid === po.vendor;
-      const lvl = me.role === "super" ? 3 : me.role === "vendor" ? 0 : me.gro_access === "manage" ? 3 : (me.gro_access === "order" || me.can_order) ? 2 : me.gro_access === "view" ? 1 : 0;
+      const { data: gl } = await sb.rpc("gro_level"); // same rule as the database (includes the Head of Chef default)
+      const lvl = me.role === "vendor" ? 0 : Number(gl) || 0;
       const isOrderer = lvl >= 2;
       if (!isVendor && !isOrderer) return json({ error: "Not allowed" }, 403);
       const fmt = (d: string) => new Date(d + "T00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
@@ -89,9 +90,10 @@ Deno.serve(async (req) => {
         const { data: by } = await svc.from("members").select("email").eq("app_uid", po.by).maybeSingle();
         to = list([by && by.email]);
         const ap = po.approval || {};
+        const qlines = (po.lines || []).map((l: any) => `- ${l.name}: ${l.qty} ${l.unit || ""}`).join("\n");
         subject = ev === "approved" ? `Diluluskan / Approved: ${po.no} — sent to ${po.vendorName}` : `Tidak diluluskan / Returned: ${po.no}`;
         text = ev === "approved"
-          ? `Your grocery order ${po.no} was approved by ${ap.byName || "the owner"} and sent to ${po.vendorName} for delivery on ${fmt(po.deliverOn)}.\n\n${lines}\nEstimated total: ${rm(po.estTotal)}${ap.note ? "\nNote: " + ap.note : ""}\n\n${SITE}`
+          ? `Your grocery order ${po.no} was approved by ${ap.byName || "the owner"} and sent to ${po.vendorName} for delivery on ${fmt(po.deliverOn)}.\n\n${qlines}${ap.note ? "\nNote: " + ap.note : ""}\n\n${SITE}`
           : `Your grocery order ${po.no} was returned by ${ap.byName || "the owner"}.\nReason: ${ap.note || "-"}\n\nYou can change it and send it again: ${SITE}`;
       } else if (isOrderer && ["new", "cancelled", "issue", "received", "paid"].includes(ev)) {
         if (["new", "paid"].includes(ev) && lvl < 3) return json({ error: "Only the owner can send orders to vendors or record payments" }, 403);
