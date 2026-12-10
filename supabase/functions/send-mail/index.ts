@@ -151,11 +151,11 @@ Deno.serve(async (req) => {
         const { data: by } = await svc.from("members").select("email").eq("app_uid", po.by).maybeSingle();
         to = list([by && by.email, FROM].filter(Boolean));
         const sup = po.supply || {};
-        const sl = (sup.lines || []).map((l: any) => `- ${l.name}: ${l.qty} ${l.unit || ""} @ ${rm(l.price)}`).join("\n");
+        const sl = (sup.lines || []).map((l: any) => `- ${l.name}: ${l.qty} ${l.unit || ""} = ${rm(l.amount != null ? l.amount : l.qty * l.price)}`).join("\n");
         subject = ev === "accepted" ? `${po.no} accepted by ${po.vendorName}` : `${po.no} delivered by ${po.vendorName}${sup.changed ? " — items/prices changed" : ""}`;
         text = ev === "accepted"
           ? `${po.vendorName} accepted order ${po.no} for delivery on ${fmt(po.deliverOn)}.\n\n${SITE}`
-          : `${po.vendorName} recorded the delivery for ${po.no} (${fmt(po.deliverOn)}).\n${sup.changed ? "\nWhat was supplied is DIFFERENT from the order. Please check the receipt.\n" : ""}\nSupplied:\n${sl}\nTotal: ${rm(sup.total)} (ordered estimate ${rm(po.estTotal)})${sup.note ? "\nVendor note: " + sup.note : ""}\n\nCheck and confirm: ${SITE}`;
+          : `${po.vendorName} recorded the delivery for ${po.no} (${fmt(po.deliverOn)}).\n${sup.changed ? "\nWhat was supplied is DIFFERENT from the order. Please check the receipt.\n" : ""}\nSupplied:\n${sl}${sup.transport > 0 ? "\nTransportation: " + rm(sup.transport) : ""}\nTotal: ${rm(sup.total)}${po.estTotal > 0 ? " (ordered estimate " + rm(po.estTotal) + ")" : ""}${sup.note ? "\nVendor note: " + sup.note : ""}\n\nCheck and confirm: ${SITE}`;
       } else if (isOrderer && ev === "review") {
         const { data: mgrs } = await svc.from("members").select("email").eq("status", "approved").or("role.eq.super,gro_access.eq.manage");
         to = list((mgrs || []).map((m: { email: string }) => m.email));

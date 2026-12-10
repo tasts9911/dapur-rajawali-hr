@@ -85,40 +85,60 @@
   act("vAccept", async () => { const o = V.orders[V.open]; try { await poUpdate(o, { status: "accepted", acceptedAt: nowIso() }, "Accepted order"); notify(o.id, "accepted"); toast("Order accepted. Dapur Rajawali has been told."); } catch (e) { toast(vErr(e)); } drawModal(); vRender(); });
 
   /* ---- record delivery: qty (same or corrected) + line amount → unit price; photos + receipts ---- */
-  act("vDeliver", () => { const o = V.orders[V.open]; const prev = o.supply;
+  const UNITS = ["kg", "g", "pcs", "biji", "ekor", "ikat", "paket", "pek", "botol", "tin", "kotak", "karton", "papan", "beg", "guni", "keping", "tong", "L", "ml"];
+  const CONV = { "g>kg": 0.001, "kg>g": 1000, "ml>L": 0.001, "L>ml": 1000 };
+  const conv = (q, from, to) => (from === to ? q : CONV[from + ">" + to] != null ? q * CONV[from + ">" + to] : null);
+  const draftKey = (poId) => `vend/${ME.app_uid}/draft_${poId}`;
+  const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (_) { return null; } };
+  const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+  function draftSt(t) { const e = document.getElementById("vDraftSt"); if (e) e.textContent = t; }
+  async function saveDelDraft(manual) { if (!V.del || !V.open) return; const at = nowIso(); const k = draftKey(V.open); const data = { del: V.del, at }; lsSet("dr:" + k, data);
+    try { await db.doc(k).set(data); draftSt("Draft saved " + fmtT(at)); if (manual) toast("Draft saved — you can finish later."); } catch (_) { draftSt("Draft saved on this phone"); if (manual) toast("Draft saved on this phone."); } }
+  function autosaveDel() { draftSt("Saving…"); clearTimeout(V._ds); V._ds = setTimeout(() => saveDelDraft(false), 1200); }
+  async function clearDelDraft(poId) { const k = draftKey(poId); lsSet("dr:" + k, null); try { await db.doc(k).set({ cleared: true, at: nowIso() }); } catch (_) {} }
+  act("vDelDraft", () => { clearTimeout(V._ds); saveDelDraft(true); });
+  act("vDeliver", async () => { const o = V.orders[V.open]; const prev = o.supply;
+    const k = draftKey(o.id); let dr = lsGet("dr:" + k); try { const r = await db.doc(k).get(); const x = r.exists ? r.data() : null; if (x && !x.cleared && (!dr || x.at > dr.at)) dr = x; if (x && x.cleared && dr && x.at >= dr.at) dr = null; } catch (_) {}
+    if (dr && dr.del && !prev) { V.del = dr.del; V.del.restored = dr.at; drawModal(); return; }
     const byId = {}; (prev ? prev.lines : []).forEach((l) => (byId[l.id] = l));
-    V.del = { lines: o.lines.map((l) => { const p = byId[l.id]; return { id: l.id, name: l.name, unit: l.unit, oq: l.qty, same: p ? r2(p.qty) === r2(l.qty) : true, qty: p ? p.qty : l.qty, amount: p ? (p.amount != null ? p.amount : r2(p.qty * p.price)) : "" }; }),
+    V.del = { transport: prev && prev.transport ? prev.transport : "", lines: o.lines.map((l) => { const p = byId[l.id]; const du = p && p.unit ? p.unit : l.unit; return { id: l.id, name: l.name, unit: l.unit, dunit: du, oq: l.qty, same: p ? r2(p.qty) === r2(l.qty) && du === l.unit : true, qty: p ? p.qty : l.qty, amount: p ? (p.amount != null ? p.amount : r2(p.qty * p.price)) : "" }; }),
       extra: prev ? prev.lines.filter((l) => !o.lines.some((x) => x.id === l.id)).map((l) => ({ id: l.id, name: l.name, unit: l.unit, qty: l.qty, amount: l.amount != null ? l.amount : r2(l.qty * l.price) })) : [],
       note: prev ? prev.note || "" : "", photos: prev ? (prev.photos || []).slice() : [], receipts: prev ? (prev.receipts || (prev.receipt ? [prev.receipt] : [])).slice() : [] };
     drawModal(); });
   const lineQty = (l) => (l.same ? +l.oq : +l.qty || 0);
-  const unitPrice = (qty, amount) => (qty > 0 && +amount > 0 ? r2(+amount / qty) : 0);
-  const delLines = () => V.del.lines.map((l) => { const q = r2(lineQty(l)); return { id: l.id, name: l.name, unit: l.unit, qty: q, amount: r2(l.amount), price: unitPrice(q, l.amount) }; }).filter((l) => l.qty > 0)
+  const unitPrice = (qty, amount) => { if (!(qty > 0 && +amount > 0)) return 0; const p = +amount / qty; return p < 1 ? Math.round(p * 10000) / 10000 : r2(p); };
+  const upTxt = (p) => (p < 1 ? p.toFixed(4) : p.toFixed(2));
+  const dUnit = (l) => (l.same ? l.unit : l.dunit || l.unit);
+  const delLines = () => V.del.lines.map((l) => { const q = r2(lineQty(l)); return { id: l.id, name: l.name, unit: dUnit(l), orderedUnit: l.unit, qty: q, amount: r2(l.amount), price: unitPrice(q, l.amount) }; }).filter((l) => l.qty > 0)
     .concat(V.del.extra.filter((l) => String(l.name || "").trim() && +l.qty > 0).map((l) => ({ id: l.id, name: String(l.name).trim(), unit: l.unit || "", qty: r2(l.qty), amount: r2(l.amount), price: unitPrice(+l.qty, l.amount) })));
-  const delChanged = () => V.del.lines.some((l) => r2(lineQty(l)) !== r2(l.oq)) || V.del.extra.some((l) => String(l.name || "").trim() && +l.qty > 0);
-  const delTotal = () => r2(delLines().reduce((n, l) => n + (+l.amount || 0), 0));
-  function priceHint(id, unit, qty, amount) { const lo = lastOwn(id); const up = unitPrice(qty, amount);
-    let h = up ? `<div class="small"><b>RM ${up.toFixed(2)}</b> / ${esc(unit)}</div>` : `<div class="tiny muted">unit price shows here</div>`;
-    if (lo) { const diff = up && Math.abs(up - lo.price) >= 0.005; h += `<div class="tiny ${diff ? "" : "muted"}">Last: RM ${(+lo.price).toFixed(2)} · ${mmm(lo.at)}</div>`;
+  const delChanged = () => V.del.lines.some((l) => r2(lineQty(l)) !== r2(l.oq) || dUnit(l) !== l.unit) || V.del.extra.some((l) => String(l.name || "").trim() && +l.qty > 0);
+  const itemsTotal = () => r2(delLines().reduce((n, l) => n + (+l.amount || 0), 0));
+  const delTotal = () => r2(itemsTotal() + (+V.del.transport > 0 ? +V.del.transport : 0));
+  function priceHint(id, unit, qty, amount, baseUnit) { const lo0 = lastOwn(id); const up = unitPrice(qty, amount);
+    let h = up ? `<div class="small"><b>RM ${upTxt(up)}</b> / ${esc(unit)}</div>` : `<div class="tiny muted">unit price shows here</div>`;
+    // compare in the unit being delivered (e.g. last price per kg shown per g when delivering in grams)
+    let lo = lo0; if (lo0 && baseUnit && unit !== baseUnit) { const f = conv(1, unit, baseUnit); lo = f != null ? { ...lo0, price: r2(lo0.price * f * 10000) / 10000 } : null; if (!lo) h += `<div class="tiny muted">Last: RM ${(+lo0.price).toFixed(2)} / ${esc(baseUnit)} · ${mmm(lo0.at)}</div>`; }
+    if (lo) { const diff = up && Math.abs(up - lo.price) >= 0.005; h += `<div class="tiny ${diff ? "" : "muted"}">Last: RM ${(+lo.price).toFixed(lo.price < 0.1 ? 4 : 2)}${unit !== baseUnit && baseUnit ? " / " + esc(unit) : ""} · ${mmm(lo.at)}</div>`;
       if (diff) h += `<span class="chip ${up > lo.price ? "bad" : "ok"}" style="font-size:.68rem">${up > lo.price ? "▲" : "▼"} ${Math.abs(((up - lo.price) / lo.price) * 100).toFixed(0)}% — price changed</span>`; }
-    else h += `<div class="tiny muted">First time — no last price</div>`;
+    else if (!lo0) h += `<div class="tiny muted">First time — no last price</div>`;
     return h; }
   const thumbs = (arr, kind) => arr.map((f, i) => `<span class="chip ok" style="display:inline-flex;gap:6px;align-items:center">📷 <a href="#" data-act="viewFile" data-id="${esc(f.id)}" data-name="${esc(f.name || kind)}" data-type="${esc(f.type || "")}">${esc((f.name || kind).slice(0, 24))}</a><a href="#" data-act="vDelFile" data-kind="${kind}" data-i="${i}" aria-label="Remove">✕</a></span>`).join(" ");
   function deliveryForm(o) {
     const d = V.del; const ch = delChanged();
-    const rows = d.lines.map((l, i) => { const q = lineQty(l); const diff = r2(q) !== r2(l.oq);
+    const rows = d.lines.map((l, i) => { const q = lineQty(l); const diff = r2(q) !== r2(l.oq) || dUnit(l) !== l.unit;
       return `<tr${diff ? ' style="background:var(--bad-soft,#fde8e6)"' : ""}><td><b>${esc(l.name)}</b><div class="small">Ordered <b>${l.oq} ${esc(l.unit)}</b></div></td>
         <td style="min-width:150px"><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-vd="same" data-i="${i}" ${l.same ? "checked" : ""}> Same as ordered</label>
-          ${l.same ? `<div class="small muted">${l.oq} ${esc(l.unit)}</div>` : `<div class="row" style="gap:4px;align-items:center"><input type="number" min="0" step="0.01" data-vd="qty" data-i="${i}" value="${esc(l.qty)}" style="width:90px" aria-label="Quantity delivered"> <span class="small">${esc(l.unit)}</span></div><div class="tiny muted">0 if not delivered</div>`}</td>
+          ${l.same ? `<div class="small muted">${l.oq} ${esc(l.unit)}</div>` : `<div class="row" style="gap:4px;align-items:center"><input type="number" min="0" step="0.01" data-vd="qty" data-i="${i}" value="${esc(l.qty)}" style="width:90px" aria-label="Quantity delivered"> <select data-vd="dunit" data-i="${i}" aria-label="Unit delivered">${[...new Set([l.unit, ...UNITS])].map((u) => `<option ${u === (l.dunit || l.unit) ? "selected" : ""}>${esc(u)}</option>`).join("")}</select></div><div class="tiny muted">0 if not delivered · change the unit only if you delivered in a different unit (e.g. g)</div>`}</td>
         <td style="width:120px">${q > 0 ? `<input type="number" min="0" step="0.01" data-vd="amount" data-i="${i}" value="${esc(l.amount)}" placeholder="RM total" style="width:100%" aria-label="Total amount">` : `<span class="small muted">—</span>`}</td>
-        <td id="vUp${i}" style="min-width:130px">${q > 0 ? priceHint(l.id, l.unit, q, l.amount) : ""}</td></tr>`; }).join("");
+        <td id="vUp${i}" style="min-width:130px">${q > 0 ? priceHint(l.id, dUnit(l), q, l.amount, l.unit) : ""}</td></tr>`; }).join("");
     const ex = d.extra.map((l, i) => `<tr style="background:var(--bad-soft,#fde8e6)"><td><input data-vx="name" data-i="${i}" value="${esc(l.name || "")}" placeholder="Item name (substitute / extra)" style="width:100%"></td>
       <td><div class="row" style="gap:4px"><input type="number" min="0" step="0.01" data-vx="qty" data-i="${i}" value="${esc(l.qty || "")}" placeholder="Qty" style="width:70px"><input data-vx="unit" data-i="${i}" value="${esc(l.unit || "")}" placeholder="kg" style="width:52px"></div></td>
       <td><input type="number" min="0" step="0.01" data-vx="amount" data-i="${i}" value="${esc(l.amount || "")}" placeholder="RM total" style="width:100%"></td>
       <td><span id="vUx${i}" class="small">${unitPrice(+l.qty, l.amount) ? `RM ${unitPrice(+l.qty, l.amount).toFixed(2)} / ${esc(l.unit || "unit")}` : ""}</span> <button class="btn sm ghost" data-act="vDelExtra" data-i="${i}" aria-label="Remove">✕</button></td></tr>`).join("");
     return `<div class="row between"><div><h2>Deliver · ${esc(o.no)}</h2><p class="small muted">Delivery for ${fmtD(o.deliverOn)}. Check each item: tick <b>Same as ordered</b> if it tallies, otherwise enter the quantity you actually sent. Then key in the <b>total amount</b> for that line — the unit price is worked out for you.</p></div><button class="btn ghost" data-act="vDelBack" aria-label="Back">✕</button></div>
       <div class="tw"><table class="t"><thead><tr><th>Item</th><th>Delivered</th><th>Total amount (RM)</th><th>Unit price</th></tr></thead><tbody>${rows}${ex}</tbody>
-      <tfoot><tr><td colspan="2" class="r"><b>Total</b></td><td><b id="vTot">${RM(delTotal())}</b></td><td></td></tr></tfoot></table></div>
+      <tfoot><tr><td colspan="2" class="r">🚚 Transportation cost (optional)</td><td><input type="number" min="0" step="0.01" data-vt="1" value="${esc(d.transport || "")}" placeholder="RM 0.00" style="width:100%" aria-label="Transportation cost"></td><td class="tiny muted">delivery / lorry charge</td></tr>
+      <tr><td colspan="2" class="r"><b>Total</b></td><td><b id="vTot">${RM(delTotal())}</b></td><td></td></tr></tfoot></table></div>
       <div><button class="btn sm ghost" data-act="vAddExtra">+ Item not in the order (substitute / extra)</button></div>
       ${ch ? `<div class="banner bad"><div><b class="t">Different from the order</b><span class="small">Write why below — Dapur Rajawali will see the rows in red.</span></div></div>` : `<div class="banner ok"><div><b class="t">Tallies with the order</b><span class="small">All quantities are the same as ordered.</span></div></div>`}
       <label class="fld full"><span>Note ${ch ? '(why it\'s different) <b class="req">*</b>' : "(optional)"}</span><input data-vn="1" value="${esc(d.note)}" placeholder="e.g. cili padi short 1kg, sent cili merah instead"></label>
@@ -126,21 +146,25 @@
         <div class="fld full"><span>📦 Delivery photos — items delivered <b class="req">*</b></span><input type="file" id="vPhotoFiles" accept="image/*" capture="environment" multiple><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${thumbs(d.photos, "Delivery photo") || '<span class="tiny muted">Add at least one photo of the goods at the kitchen.</span>'}</div></div>
         <div class="fld full"><span>🧾 Receipt / invoice photos <b class="req">*</b></span><input type="file" id="vRcptFiles" accept="image/*,application/pdf" multiple><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${thumbs(d.receipts, "Receipt") || '<span class="tiny muted">Add the receipt or invoice — more than one photo is fine.</span>'}</div></div>
         ${V.uploading ? `<div class="small muted">Uploading ${V.uploading}…</div>` : ""}</div>
-      <div class="row"><button class="btn gold" data-act="vDelSave" ${V.busy || V.uploading ? "disabled" : ""}>✓ Deliver</button><button class="btn ghost" data-act="vDelBack">Back</button></div>`;
+      ${d.restored ? `<div class="banner info"><div><b class="t">Draft restored</b><span class="small">Saved ${fmtDT(d.restored)}. Carry on where you left off.</span></div></div>` : ""}
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><button class="btn gold" data-act="vDelSave" ${V.busy || V.uploading ? "disabled" : ""}>✓ Deliver</button><button class="btn" data-act="vDelDraft">💾 Save draft</button><button class="btn ghost" data-act="vDelBack">Back</button><span class="tiny muted" id="vDraftSt">Autosaves as you type</span></div>`;
   }
   function liveUpdate(kind, i) { const t = document.getElementById("vTot"); if (t) t.textContent = RM(delTotal());
-    if (kind === "vd") { const l = V.del.lines[i]; const c = document.getElementById("vUp" + i); if (c) c.innerHTML = priceHint(l.id, l.unit, lineQty(l), l.amount); }
+    if (kind === "vd") { const l = V.del.lines[i]; const c = document.getElementById("vUp" + i); if (c) c.innerHTML = priceHint(l.id, dUnit(l), lineQty(l), l.amount, l.unit); }
     if (kind === "vx") { const l = V.del.extra[i]; const c = document.getElementById("vUx" + i); if (c) { const up = unitPrice(+l.qty, l.amount); c.textContent = up ? `RM ${up.toFixed(2)} / ${l.unit || "unit"}` : ""; } } }
   document.addEventListener("input", (e) => { const t = e.target; if (!V.del || !t.dataset) return;
     if (t.dataset.vd && t.dataset.vd !== "same") { V.del.lines[+t.dataset.i][t.dataset.vd] = t.value; liveUpdate("vd", +t.dataset.i); }
     else if (t.dataset.vx) { V.del.extra[+t.dataset.i][t.dataset.vx] = t.value; liveUpdate("vx", +t.dataset.i); }
-    else if (t.dataset.vn) V.del.note = t.value; });
+    else if (t.dataset.vn) V.del.note = t.value;
+    else if (t.dataset.vt) { V.del.transport = t.value; liveUpdate(); }
+    if (t.dataset.vd || t.dataset.vx || t.dataset.vn || t.dataset.vt) autosaveDel(); });
   async function uploadMany(files, kind) { const list = kind === "photo" ? V.del.photos : V.del.receipts; let n = 0;
     for (const f of files) { if (f.size > 20 * 1024 * 1024) { toast(`${f.name} is too big (max 20 MB).`); continue; } V.uploading = `${kind === "photo" ? "photo" : "receipt"} ${++n} of ${files.length}`; drawModal();
       try { const up = await assets.upload(f); list.push({ id: up.id, name: f.name, type: up.contentType, size: up.sizeBytes, at: nowIso() }); } catch (_) { toast(`Couldn't upload ${f.name}.`); } }
-    V.uploading = false; drawModal(); }
+    V.uploading = false; drawModal(); autosaveDel(); }
   document.addEventListener("change", async (e) => { const t = e.target; if (!V.del || !t.dataset) return;
-    if (t.dataset.vd === "same") { const l = V.del.lines[+t.dataset.i]; l.same = t.checked; if (!t.checked) l.qty = l.oq; setTimeout(drawModal, 0); return; }
+    if (t.dataset.vd === "same") { const l = V.del.lines[+t.dataset.i]; l.same = t.checked; if (!t.checked) { l.qty = l.oq; l.dunit = l.unit; } setTimeout(drawModal, 0); autosaveDel(); return; }
+    if (t.dataset.vd === "dunit") { V.del.lines[+t.dataset.i].dunit = t.value; setTimeout(drawModal, 0); autosaveDel(); return; }
     if (t.dataset.vd === "qty" || t.dataset.vx) { setTimeout(drawModal, 0); return; }
     if (t.id === "vPhotoFiles" && t.files && t.files.length) return uploadMany([...t.files], "photo");
     if (t.id === "vRcptFiles" && t.files && t.files.length) return uploadMany([...t.files], "receipt"); });
@@ -154,15 +178,17 @@
     if (ch && !String(d.note || "").trim()) return toast("Write a short note on why it's different from the order.");
     if (!d.photos.length) return toast("Add at least one delivery photo of the items.");
     if (!d.receipts.length) return toast("Add the receipt / invoice photo.");
-    const supply = { lines, total: delTotal(), changed: ch, photos: d.photos, receipts: d.receipts, receipt: d.receipts[0], note: String(d.note || "").trim(), at: nowIso() };
+    const tr = +d.transport > 0 ? r2(d.transport) : 0;
+    const supply = { lines, itemsTotal: itemsTotal(), transport: tr, total: delTotal(), changed: ch, photos: d.photos, receipts: d.receipts, receipt: d.receipts[0], note: String(d.note || "").trim(), at: nowIso() };
     V.busy = true; drawModal();
     try { const again = !!o.supply; await poUpdate(o, { status: "delivered", supply }, again ? "Updated delivery record" : ch ? "Delivered (different from order)" : "Delivered", supply.note);
       // keep the vendor's own price list in step with what was charged
       try { const items = {}; const now = nowIso(); Object.entries(V.prices).forEach(([id, p]) => { if (p.price > 0) items[id] = { price: r2(p.savedPrice || p.price), avail: p.avail !== false, at: p.at || now, prev: p.prev || null }; });
-        lines.forEach((l) => { if (!V.items.some((i) => i.id === l.id) || !(l.price > 0)) return; const cur = items[l.id]; const changed = cur && Math.abs(cur.price - l.price) >= 0.005;
-          items[l.id] = { price: l.price, avail: true, at: now, prev: changed ? { price: cur.price, at: cur.at } : cur ? cur.prev || null : null }; });
+        lines.forEach((l) => { if (!V.items.some((i) => i.id === l.id) || !(l.price > 0)) return; const base = l.orderedUnit || l.unit; const f = conv(1, base, l.unit); if (f == null) return; // price kept per the item's own unit
+          const price = r2(l.amount > 0 ? l.amount / (l.qty / f) : l.price * f); const cur = items[l.id]; const changed = cur && Math.abs(cur.price - price) >= 0.005;
+          items[l.id] = { price, avail: true, at: now, prev: changed ? { price: cur.price, at: cur.at } : cur ? cur.prev || null : null }; });
         await db.doc(`vend/${ME.app_uid}/prices`).set({ items, updatedAt: now }); Object.entries(items).forEach(([id, x]) => (V.prices[id] = { ...x, savedPrice: x.price })); } catch (_) {}
-      notify(o.id, "delivered"); V.del = null; toast("Delivered. Dapur Rajawali has been notified."); }
+      clearDelDraft(o.id); notify(o.id, "delivered"); V.del = null; toast("Delivered. Dapur Rajawali has been notified."); }
     catch (e) { toast(vErr(e)); } finally { V.busy = false; drawModal(); vRender(); } });
 
   /* ---------------- price list ---------------- */
