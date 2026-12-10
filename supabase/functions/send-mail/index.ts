@@ -5,6 +5,81 @@
 //   SITE_URL            https://dapur-rajawali-hr.vercel.app
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import nodemailer from "npm:nodemailer@6.9.14";
+import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
+
+// ---------- Purchase order (PDF + HTML) ----------
+const BIZ = { legal: "TASTS GROUP ENTERPRISE", trade: "Dapur Rajawali", reg: "202603263501 (AS0522733-H)", addr: "KM26, Medan Selera D'Muara, Jalan Fikri, Kg Hujong Tanjung, Seberang Takir, 21300 Kuala Terengganu, Terengganu", phone: "018-389 9115" };
+const latin = (s: unknown) => String(s ?? "").replace(/[–—]/g, "-").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/·/g, "-").replace(/[^\x20-\x7E -ÿ]/g, "");
+const money = (n: number) => (Math.round((+n || 0) * 100) / 100).toFixed(2);
+const escH = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+function dmy(d: string) { return d ? new Date(d.length <= 10 ? d + "T00:00" : d).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "-"; }
+function termName(t: string) { return !t || t === "COD" ? "COD (cash on delivery)" : `${t} days`; }
+
+async function poPdf(po: any, v: any, biz: any): Promise<Uint8Array> {
+  const doc = await PDFDocument.create(); const f = await doc.embedFont(StandardFonts.Helvetica); const fb = await doc.embedFont(StandardFonts.HelveticaBold);
+  let page = doc.addPage([595.28, 841.89]); const W = 595.28, M = 40; let y = 800;
+  const gold = rgb(0.6, 0.43, 0.05), ink = rgb(0.1, 0.09, 0.07), mute = rgb(0.42, 0.4, 0.35), line = rgb(0.85, 0.84, 0.8);
+  const t = (s: unknown, x: number, yy: number, o: { b?: boolean; s?: number; c?: any; r?: boolean } = {}) => { const font = o.b ? fb : f; const size = o.s || 9.5; const txt = latin(s); const w = font.widthOfTextAtSize(txt, size); page.drawText(txt, { x: o.r ? x - w : x, y: yy, size, font, color: o.c || ink }); };
+  const wrap = (s: unknown, width: number, size = 9.5, font = f) => { const out: string[] = []; let cur = ""; for (const w of latin(s).split(/\s+/)) { const n = cur ? cur + " " + w : w; if (font.widthOfTextAtSize(n, size) > width && cur) { out.push(cur); cur = w; } else cur = n; } if (cur) out.push(cur); return out.length ? out : [""]; };
+  // header
+  page.drawRectangle({ x: 0, y: 770, width: W, height: 72, color: rgb(0.06, 0.055, 0.045) });
+  t(biz.trade || BIZ.trade, M, 812, { b: true, s: 18, c: rgb(0.89, 0.71, 0.29) }); t(`${biz.legal || BIZ.legal}  -  SSM ${biz.reg || BIZ.reg}`, M, 795, { s: 8.5, c: rgb(0.95, 0.89, 0.72) });
+  t("PURCHASE ORDER", W - M, 810, { b: true, s: 16, c: rgb(0.95, 0.89, 0.72), r: true }); t(po.no, W - M, 793, { b: true, s: 11, c: rgb(0.89, 0.71, 0.29), r: true });
+  y = 748;
+  // from / to boxes
+  const box = (x: number, title: string, rows: string[]) => { let yy = y; t(title, x, yy, { b: true, s: 8, c: gold }); yy -= 13; for (const r of rows) for (const l of wrap(r, 240)) { t(l, x, yy); yy -= 12; } return yy; };
+  const y1 = box(M, "BUYER", [biz.legal || BIZ.legal, `(${biz.trade || BIZ.trade})`, biz.addr || BIZ.addr, `Tel ${biz.phone || BIZ.phone}`]);
+  const vrows = [v.bizName || po.vendorName || "", v.type === "freelance" ? (v.ic ? "MyKad " + v.ic : "") : (v.ssm ? "SSM " + v.ssm : ""), v.address || "", [v.phone ? "Tel " + v.phone : "", v.email || ""].filter(Boolean).join("  -  ")].filter(Boolean);
+  const y2 = box(305, "SUPPLIER", vrows);
+  y = Math.min(y1, y2) - 8;
+  // meta row
+  page.drawRectangle({ x: M, y: y - 34, width: W - 2 * M, height: 40, color: rgb(0.95, 0.94, 0.92) });
+  const meta: [string, string][] = [["PO date", dmy((po.approval && po.approval.at) || po.createdAt)], ["Deliver on", dmy(po.deliverOn)], ["Payment terms", termName(po.terms)], ["Ordered by", po.byName || "-"]];
+  meta.forEach(([k, val], i) => { const x = M + 8 + i * 129; t(k.toUpperCase(), x, y - 8, { b: true, s: 7, c: mute }); t(val, x, y - 22, { b: true, s: 9 }); });
+  y -= 52;
+  // table
+  const cols = [M, M + 24, 330, 390, 445, W - M];
+  const head = () => { page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: rgb(0.1, 0.09, 0.07) }); const hc = rgb(0.95, 0.89, 0.72);
+    t("#", cols[0] + 6, y, { b: true, s: 8, c: hc }); t("ITEM", cols[1], y, { b: true, s: 8, c: hc }); t("QTY", cols[3] - 6, y, { b: true, s: 8, c: hc, r: true }); t("UNIT", cols[3] + 4, y, { b: true, s: 8, c: hc }); t("UNIT PRICE", cols[4] + 45, y, { b: true, s: 8, c: hc, r: true }); t("AMOUNT", cols[5] - 6, y, { b: true, s: 8, c: hc, r: true }); y -= 22; };
+  head();
+  (po.lines || []).forEach((l: any, i: number) => {
+    const nm = wrap(l.name, 290 - 24); const h = Math.max(1, nm.length) * 12 + 6;
+    if (y - h < 120) { page = doc.addPage([595.28, 841.89]); y = 800; head(); }
+    nm.forEach((s, k) => t(s, cols[1], y - k * 12)); t(String(i + 1), cols[0] + 6, y, { c: mute });
+    t(String(l.qty), cols[3] - 6, y, { r: true, b: true }); t(l.unit || "", cols[3] + 4, y);
+    t(l.price > 0 ? money(l.price) : "-", cols[4] + 45, y, { r: true }); t(l.price > 0 ? money(l.qty * l.price) : "-", cols[5] - 6, y, { r: true });
+    y -= h; page.drawLine({ start: { x: M, y: y + 8 }, end: { x: W - M, y: y + 8 }, thickness: 0.5, color: line });
+  });
+  y -= 6;
+  const priced = (po.lines || []).every((l: any) => l.price > 0);
+  t(priced ? "TOTAL (RM)" : "ESTIMATED TOTAL (RM)", cols[4] + 45, y, { b: true, s: 9, r: true }); t(po.estTotal > 0 ? money(po.estTotal) : "-", cols[5] - 6, y, { b: true, s: 11, r: true });
+  y -= 22;
+  if (!priced) { for (const l of wrap("Items marked '-' have no agreed price yet. Please key in the actual amount for each item when you record the delivery; it becomes your price for future orders.", W - 2 * M, 8.5)) { t(l, M, y, { s: 8.5, c: mute }); y -= 11; } y -= 4; }
+  if (po.note) { t("NOTE", M, y, { b: true, s: 8, c: gold }); y -= 12; for (const l of wrap(po.note, W - 2 * M)) { t(l, M, y); y -= 12; } y -= 4; }
+  t("INSTRUCTIONS", M, y, { b: true, s: 8, c: gold }); y -= 12;
+  for (const s of ["1. Accept this order in the supplier portal.", "2. Deliver on the date above. If any item or quantity differs, record the actual quantity and amount.", "3. Upload photos of the goods and the receipt/invoice when you press Deliver.", "4. Payment follows the payment terms above, after Dapur Rajawali confirms the delivery."]) { for (const l of wrap(s, W - 2 * M)) { t(l, M, y); y -= 12; } }
+  // footer
+  const pages = doc.getPages(); pages.forEach((p, i) => { p.drawLine({ start: { x: M, y: 50 }, end: { x: W - M, y: 50 }, thickness: 0.5, color: line });
+    const ft = latin(`${po.no}  -  computer-generated purchase order, no signature required  -  page ${i + 1} of ${pages.length}`); p.drawText(ft, { x: M, y: 38, size: 7.5, font: f, color: mute }); });
+  return await doc.save();
+}
+function poHtml(po: any, v: any, biz: any, site: string) {
+  const priced = (po.lines || []).every((l: any) => l.price > 0);
+  const rows = (po.lines || []).map((l: any, i: number) => `<tr><td style="padding:8px;border-bottom:1px solid #e5e2da;color:#6a6558">${i + 1}</td><td style="padding:8px;border-bottom:1px solid #e5e2da">${escH(l.name)}</td><td style="padding:8px;border-bottom:1px solid #e5e2da;text-align:right;white-space:nowrap"><b>${escH(l.qty)}</b> ${escH(l.unit || "")}</td><td style="padding:8px;border-bottom:1px solid #e5e2da;text-align:right">${l.price > 0 ? money(l.price) : "—"}</td><td style="padding:8px;border-bottom:1px solid #e5e2da;text-align:right">${l.price > 0 ? money(l.qty * l.price) : "—"}</td></tr>`).join("");
+  const cell = (k: string, val: string) => `<td style="padding:8px 10px;vertical-align:top"><div style="font-size:11px;color:#6a6558;text-transform:uppercase;letter-spacing:.05em">${k}</div><div style="font-weight:700">${escH(val)}</div></td>`;
+  return `<div style="font-family:Arial,Helvetica,sans-serif;color:#1a1813;max-width:640px;margin:0 auto">
+  <div style="background:#0f0e0b;color:#f2e3b8;padding:16px 18px;border-radius:10px 10px 0 0"><div style="font-size:20px;font-weight:800;color:#e2b649">${escH(biz.trade || BIZ.trade)}</div><div style="font-size:12px">${escH(biz.legal || BIZ.legal)} · SSM ${escH(biz.reg || BIZ.reg)}</div><div style="margin-top:8px;font-size:16px;font-weight:800">PURCHASE ORDER ${escH(po.no)}</div></div>
+  <div style="border:1px solid #dad6cc;border-top:0;border-radius:0 0 10px 10px;padding:14px 16px">
+  <p style="margin:0 0 10px">Assalamualaikum <b>${escH(v.bizName || po.vendorName)}</b>,<br>Pesanan baru daripada Dapur Rajawali. Sila hantar pada <b>${escH(dmy(po.deliverOn))}</b>.<br>New order from Dapur Rajawali — please deliver on <b>${escH(dmy(po.deliverOn))}</b>. The PO is attached as a PDF.</p>
+  <table style="width:100%;border-collapse:collapse;background:#f3f2ee;border-radius:8px;font-size:13px"><tr>${cell("PO date", dmy((po.approval && po.approval.at) || po.createdAt))}${cell("Deliver on", dmy(po.deliverOn))}${cell("Payment terms", termName(po.terms))}${cell("Ordered by", po.byName || "-")}</tr></table>
+  <table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:13px"><thead><tr style="background:#1a1813;color:#f2e3b8"><th style="padding:8px;text-align:left">#</th><th style="padding:8px;text-align:left">Item</th><th style="padding:8px;text-align:right">Qty</th><th style="padding:8px;text-align:right">Unit price</th><th style="padding:8px;text-align:right">Amount</th></tr></thead><tbody>${rows}</tbody>
+  <tfoot><tr><td colspan="4" style="padding:8px;text-align:right;font-weight:700">${priced ? "Total (RM)" : "Estimated total (RM)"}</td><td style="padding:8px;text-align:right;font-weight:800">${po.estTotal > 0 ? money(po.estTotal) : "—"}</td></tr></tfoot></table>
+  ${priced ? "" : `<p style="font-size:12px;color:#6a6558">Barang bertanda “—” belum ada harga: masukkan jumlah RM semasa hantar. / Items marked “—” have no price yet: key in the RM amount when you deliver — it becomes your price for next time.</p>`}
+  ${po.note ? `<p style="background:#f4e7c6;padding:8px 10px;border-radius:8px;font-size:13px"><b>Note:</b> ${escH(po.note)}</p>` : ""}
+  <p style="font-size:13px;margin:12px 0 4px"><b>Langkah / Steps</b></p><ol style="font-size:13px;margin:0;padding-left:18px"><li>Tekan <b>Accept order</b> / Press <b>Accept order</b>.</li><li>Selepas hantar, tekan <b>Deliver</b>: sahkan kuantiti (atau betulkan), masukkan jumlah RM, muat naik gambar barang dan resit. / After delivering, press <b>Deliver</b>: confirm quantities (or correct them), key in the amount, upload photos of the goods and the receipt.</li></ol>
+  <p style="margin:14px 0"><a href="${escH(site)}" style="background:#9a6e0e;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">Open supplier portal</a></p>
+  <p style="font-size:11px;color:#6a6558;margin:0">${escH(biz.legal || BIZ.legal)} · ${escH(biz.addr || BIZ.addr)} · Tel ${escH(biz.phone || BIZ.phone)}</p></div></div>`;
+}
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -122,6 +197,18 @@ Deno.serve(async (req) => {
           : ev === "cancelled" ? `Order ${po.no} for ${fmt(po.deliverOn)} has been cancelled.${c.note ? "\nReason: " + c.note : ""}\n\nDapur Rajawali`
           : ev === "issue" ? `There is a problem with the delivery for ${po.no}.\n${r.note ? "Note: " + r.note : ""}\n\nPlease check and update in the supplier portal: ${SITE}\n\nDapur Rajawali`
           : `Delivery for ${po.no} has been received and confirmed. Thank you.\n\nDapur Rajawali`;
+        if (ev === "new") {
+          // formal purchase order: HTML email + PDF attachment, copy to the business inbox
+          if (!to.length) return json({ ok: true, skipped: true, reason: "vendor has no email" });
+          const vend = (vp && vp.data) || {};
+          let biz: any = {}; try { const { data: st } = await svc.from("docs").select("data").eq("path", "pub/settings").maybeSingle(); biz = (st && st.data && st.data.biz) || {}; } catch (_) { /* defaults */ }
+          const attachments: any[] = [];
+          try { const pdf = await poPdf(po, vend, biz); let bin = ""; for (let i = 0; i < pdf.length; i += 0x8000) bin += String.fromCharCode(...pdf.subarray(i, i + 0x8000));
+            attachments.push({ filename: `${po.no}.pdf`, content: btoa(bin), encoding: "base64", contentType: "application/pdf" }); } catch (e) { console.error("PO PDF failed", e); }
+          const info = await tx.sendMail({ from, to, cc: FROM, subject, text, html: poHtml(po, vend, biz, SITE), attachments });
+          console.log("PO sent", po.no, "to", to.join(","), info.messageId);
+          return json({ id: info.messageId, to });
+        }
       } else return json({ error: "Not allowed" }, 403);
       if (!to.length) return json({ ok: true, skipped: true });
       const info = await tx.sendMail({ from, to, subject, text });
