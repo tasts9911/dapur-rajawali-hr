@@ -448,7 +448,7 @@
   function closeUsers() { usersOpen = false; usersHost().innerHTML = ""; }
   function vendorBox(v) {
     const V = window.__drVend, exp = v.ssmExpiry, expired = exp && exp < new Date().toISOString().slice(0, 10);
-    return `<div class="small" style="background:var(--card,#fff);border-radius:8px;padding:8px 10px;line-height:1.6"><b>${esc(V.VTYPE[v.type] || v.type || "")}</b>${v.bizName ? ` · ${esc(v.bizName)}` : ""}${v.ssm ? ` · SSM <b>${esc(v.ssm)}</b>` : ""}${exp ? ` · expires <b style="${expired ? "color:#c0392b" : ""}">${esc(exp)}${expired ? " (EXPIRED)" : ""}</b>` : ""}${v.ic ? ` · MyKad ${esc(v.ic)}` : ""}
+    return `<div class="small" style="background:var(--sunk,#E9E7E1);color:var(--ink,#1A1813);border-radius:8px;padding:8px 10px;line-height:1.6"><b>${esc(V.VTYPE[v.type] || v.type || "")}</b>${v.bizName ? ` · ${esc(v.bizName)}` : ""}${v.ssm ? ` · SSM <b>${esc(v.ssm)}</b>` : ""}${exp ? ` · expires <b style="${expired ? "color:#c0392b" : ""}">${esc(exp)}${expired ? " (EXPIRED)" : ""}</b>` : ""}${v.ic ? ` · MyKad ${esc(v.ic)}` : ""}
       <br>Supplies: ${esc((v.cats || []).filter((c) => c !== "O").map(V.catName).concat(v.otherCats || []).join(", ") || v.supplies || "—")}${v.address ? `<br>Address: ${esc(v.address)}` : ""}<br>Payment terms: <b>${esc(V.termName(v.terms))}</b>${v.email ? ` · Email ${esc(v.email)}` : ""}${v.bank ? `<br>Bank: ${esc(v.bank)} ${esc(v.account || "")}` : ""}${v.bankDoc ? ` · <a href="#" data-open-file="${esc(v.bankDoc.id)}">View bank QR / header</a>` : ""}</div>`;
   }
   document.addEventListener("click", async (e) => { const a = e.target.closest && e.target.closest("[data-open-file]"); if (!a) return; e.preventDefault();
