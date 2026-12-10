@@ -8,6 +8,33 @@
   const SUPPLY_CATS = [["V", "Sayur & herba (vegetables)"], ["B", "Buah (fruit)"], ["A", "Ayam, daging & telur"], ["L", "Ikan & makanan laut"], ["K", "Barang kering (beras, tepung, gula, mi)"], ["R", "Rempah, sos & perasa"], ["S", "Susu, santan & sejuk beku"], ["M", "Minuman & ais"], ["P", "Pembungkusan & pakai buang"], ["G", "Gas memasak (LPG)"], ["C", "Bahan pencuci & kebersihan"], ["O", "Lain-lain (other)"]];
   const MY_BANKS = ["Maybank", "CIMB Bank", "Public Bank", "RHB Bank", "Hong Leong Bank", "AmBank", "Bank Islam", "Bank Rakyat", "BSN (Bank Simpanan Nasional)", "Bank Muamalat", "Affin Bank", "Alliance Bank", "OCBC Bank", "UOB Bank", "HSBC Bank", "Standard Chartered", "Agrobank", "Al Rajhi Bank", "MBSB Bank", "Kuwait Finance House", "GXBank", "AEON Bank", "Boost Bank"];
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+
+  /* ---- Several files in one upload box: photos and PDFs are combined into one PDF (in the order chosen) ----
+     Every upload box allows choosing more than one file, except the logo, data import and contract template,
+     and the delivery photo/receipt boxes, which already keep each file separately. */
+  const SINGLE = new Set(["logoFile", "importFile", "tplFile", "vPhotoFiles", "vRcptFiles"]);
+  document.addEventListener("click", (e) => { const t = e.target; if (t && t.tagName === "INPUT" && t.type === "file" && !SINGLE.has(t.id)) t.multiple = true; }, true);
+  let pdfLibP = null;
+  const loadPdfLib = () => pdfLibP || (pdfLibP = new Promise((res, rej) => { if (window.PDFLib) return res(window.PDFLib); const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"; s.onload = () => res(window.PDFLib); s.onerror = () => { pdfLibP = null; rej(new Error("PDF tool didn't load")); }; document.head.appendChild(s); }));
+  function imageToJpeg(file, max = 1800) { return new Promise((res, rej) => { const url = URL.createObjectURL(file); const img = new Image(); img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); c.toBlob((b) => (b ? b.arrayBuffer().then((ab) => res({ bytes: ab, w: c.width, h: c.height })) : rej(new Error("image"))), "image/jpeg", 0.82); }; img.onerror = () => { URL.revokeObjectURL(url); rej(new Error(`${file.name} couldn't be read as a photo`)); }; img.src = url; }); }
+  async function combineFiles(files) {
+    const { PDFDocument } = await loadPdfLib(); const out = await PDFDocument.create();
+    for (const f of files) {
+      if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) { const src = await PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true }); (await out.copyPages(src, src.getPageIndices())).forEach((p) => out.addPage(p)); }
+      else if (/^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(f.name)) { const j = await imageToJpeg(f); const im = await out.embedJpg(j.bytes); const W = 595.28, H = 841.89, m = 24; const k = Math.min((W - 2 * m) / j.w, (H - 2 * m) / j.h, 1.5); const pg = out.addPage([W, H]); pg.drawImage(im, { x: (W - j.w * k) / 2, y: (H - j.h * k) / 2, width: j.w * k, height: j.h * k }); }
+      else throw new Error(`${f.name}: only photos and PDFs can be combined`);
+    }
+    const bytes = await out.save(); const base = (files[0].name || "document").replace(/\.[^.]+$/, "");
+    return new File([bytes], `${base} (+${files.length - 1} more).pdf`, { type: "application/pdf" });
+  }
+  document.addEventListener("change", async (e) => {
+    const t = e.target; if (!t || t.tagName !== "INPUT" || t.type !== "file" || SINGLE.has(t.id) || t.__combined || !t.files || t.files.length < 2) { if (t) t.__combined = false; return; }
+    e.stopImmediatePropagation(); const files = [...t.files];
+    const toastFn = window.toast || gToast; try { toastFn(`Combining ${files.length} files into one PDF…`); } catch (_) {}
+    try { const merged = await combineFiles(files); if (merged.size > 20 * 1024 * 1024) throw new Error("The combined file is over 20 MB — use fewer or smaller photos.");
+      const dt = new DataTransfer(); dt.items.add(merged); t.files = dt.files; t.__combined = true; t.dispatchEvent(new Event("change", { bubbles: true })); }
+    catch (er) { t.value = ""; try { toastFn((er && er.message) || "Couldn't combine the files. Try one at a time."); } catch (_) {} }
+  }, true);
   const PAY_TERMS = [["COD", "COD (cash on delivery)"], ["15", "15 days"], ["30", "30 days"], ["45", "45 days"], ["90", "90 days"]];
   const VTYPE = { enterprise: "Enterprise (SSM)", sdnbhd: "Sdn Bhd (SSM)", company: "Registered business (SSM)", freelance: "Freelance" };
   const catName = (k) => (SUPPLY_CATS.find((x) => x[0] === k) || [k, k])[1];
