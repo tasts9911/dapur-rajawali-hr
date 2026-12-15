@@ -375,14 +375,18 @@
   ACT.apUndo = (el) => { delete S.f["apx_" + el.dataset.i]; apSave(); drawModal(); };
   /* owner adds items while approving */
   function addRowsHtml(o) { const adds = S.f.apAdd || []; const def = S.f.apV !== undefined ? S.f.apV : o.vendor || "";
-    const rows = adds.map((a, k) => { const it = a.id && item(a.id);
+    const rows = adds.map((a, k) => { const it = a.id ? item(a.id) : a.nw ? { id: a.nw.id, name: a.nw.name, unit: a.u || "kg", isNew: true } : null;
       if (!it) return `<tr><td colspan="4"><div class="row" style="gap:6px;flex-wrap:nowrap;align-items:center"><input data-apadd="${k}" placeholder="Type to search, e.g. kicap" autocomplete="off" style="flex:1;min-width:0"><button type="button" class="btn sm ghost" data-act="apAddDel" data-k="${k}" aria-label="Remove this row" style="color:var(--bad,#c0392b);padding:2px 8px">✕</button></div><div data-addsug="${k}" style="display:flex;flex-direction:column;gap:2px;margin-top:4px"></div></td></tr>`;
       const vu = S.f.apSplit ? a.v || def : def; const pr = vu ? vendorPrice(vu, it.id) : 0; const q = r2(a.q);
-      return `<tr style="background:var(--ok-soft,#e8f5ec)"><td><div class="row" style="gap:6px;flex-wrap:nowrap;align-items:center"><b style="flex:1">${esc(it.name)}</b> <span class="chip ok">added</span><button type="button" class="btn sm ghost" data-act="apAddDel" data-k="${k}" aria-label="Remove ${esc(it.name)}" style="color:var(--bad,#c0392b);padding:2px 8px">✕</button></div>${S.f.apSplit ? `<select data-apavl="${k}" style="width:100%;margin-top:4px" aria-label="Vendor for this item"><option value="">Vendor…</option>${activeVendors().map((x) => `<option value="${esc(x.uid)}" ${x.uid === (a.v || def) ? "selected" : ""}>${esc(x.bizName || x.name)}</option>`).join("")}</select>` : ""}${lastLine(it.id, vu)}</td><td class="r num" style="white-space:nowrap"><input type="number" min="0" step="0.01" data-apaq="${k}" value="${esc(a.q ?? "")}" placeholder="Qty" style="width:80px"> <select data-apau="${k}" aria-label="Unit">${unitOpts(a.u || it.unit)}</select></td><td class="r num">${pr ? RM(pr) : "—"}</td><td class="r num">${RM(q * pr)}</td></tr>`; }).join("");
+      return `<tr style="background:var(--ok-soft,#e8f5ec)"><td><div class="row" style="gap:6px;flex-wrap:nowrap;align-items:center"><b style="flex:1">${esc(it.name)}</b> <span class="chip ok">${it.isNew ? "new item" : "added"}</span><button type="button" class="btn sm ghost" data-act="apAddDel" data-k="${k}" aria-label="Remove ${esc(it.name)}" style="color:var(--bad,#c0392b);padding:2px 8px">✕</button></div>${S.f.apSplit ? `<select data-apavl="${k}" style="width:100%;margin-top:4px" aria-label="Vendor for this item"><option value="">Vendor…</option>${activeVendors().map((x) => `<option value="${esc(x.uid)}" ${x.uid === (a.v || def) ? "selected" : ""}>${esc(x.bizName || x.name)}</option>`).join("")}</select>` : ""}${it.isNew ? "" : lastLine(it.id, vu)}</td><td class="r num" style="white-space:nowrap"><input type="number" min="0" step="0.01" data-apaq="${k}" value="${esc(a.q ?? "")}" placeholder="Qty" style="width:80px"> <select data-apau="${k}" aria-label="Unit">${unitOpts(a.u || it.unit)}</select></td><td class="r num">${pr ? RM(pr) : "—"}</td><td class="r num">${RM(q * pr)}</td></tr>`; }).join("");
     return rows + `<tr><td colspan="4"><button type="button" class="btn sm" data-act="apAddRow">+ Add item</button></td></tr>`; }
   function addSugHtml(k, q) { const o = S.gro.orders[S.openPO]; const v = String(q || "").trim(); if (norm(v).length < 2) return "";
-    const hits = findItems(v); if (!hits.length) return `<span class="tiny muted">No item called “${esc(v)}”. New items are added by the Head of Chef from the order form.</span>`;
-    return hits.slice(0, 8).map((x) => `<button type="button" class="btn sm ghost" style="justify-content:flex-start;text-align:left" data-act="apAddPick" data-k="${k}" data-id="${esc(x.id)}">${esc(x.name)} <span class="tiny muted">· ${esc(x.unit)} · ${esc(CATN[x.cat] || "")}</span></button>`).join(""); }
+    const hits = findItems(v); const exact = hits.some((h) => squash(h.name) === squash(v));
+    const nw = !exact && norm(v).length >= 3 ? `<button type="button" class="btn sm" style="justify-content:flex-start" data-act="apAddNew" data-k="${k}" data-q="${esc(v)}">➕ New item “${esc(v)}”${hits.length ? " (only if it's not in the list above)" : ""}</button>` : "";
+    if (!hits.length) return `<span class="tiny muted">No item called “${esc(v)}”.</span>` + nw;
+    return nw + hits.slice(0, 8).map((x) => `<button type="button" class="btn sm ghost" style="justify-content:flex-start;text-align:left" data-act="apAddPick" data-k="${k}" data-id="${esc(x.id)}">${esc(x.name)} <span class="tiny muted">· ${esc(x.unit)} · ${esc(CATN[x.cat] || "")}</span></button>`).join("") + ""; }
+  ACT.apAddNew = (el) => { const k = +el.dataset.k; const q = el.dataset.q.trim().replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    S.f.apAdd[k] = { nw: { id: "c" + Date.now().toString(36) + k, name: q, cat: "O" }, u: "kg", q: "" }; apSave(); drawModal(); setTimeout(() => { const x = document.querySelector(`[data-apaq="${k}"]`); if (x) x.focus(); }, 0); };
   const inOrder = (o, id, skipK) => o.lines.some((l, i) => !S.f["apx_" + i] && (S.f["apid_" + i] || l.id) === id) || (S.f.apAdd || []).some((a, k) => k !== skipK && a.id === id);
   ACT.apAddRow = () => { S.f.apAdd = [...(S.f.apAdd || []), {}]; drawModal(); setTimeout(() => { const el = document.querySelector(`[data-apadd="${S.f.apAdd.length - 1}"]`); if (el) el.focus(); }, 0); };
   ACT.apAddPick = (el) => { const k = +el.dataset.k; const o = S.gro.orders[S.openPO]; const it = item(el.dataset.id); if (!it) return;
@@ -403,7 +407,7 @@
     if (t.dataset.apsplit) { S.f.apSplit = t.checked; apSave(); drawModal(); } });
   // rename / change unit of catalogue items (same item id, so history and stock stay linked)
   async function patchItems(patches) { const ids = Object.keys(patches); if (!ids.length) return;
-    for (const id of ids) { const p = patches[id]; if (p.name) { const dup = S.gro.items.find((x) => x.id !== id && squash(x.name) === squash(p.name)); if (dup) throw new Error(`“${p.name}” is already in the item list. Use that item instead.`); } }
+    for (const id of ids) { const p = patches[id]; if (p.name) { const dup = S.gro.items.find((x) => x.id !== id && squash(x.name) === squash(p.name) && !(patches[x.id] && patches[x.id].name)); if (dup) throw new Error(`“${p.name}” is already in the item list. Use that item instead.`); } }
     const cur = await S.db.doc("cat/items").get(); const rows = ((cur.exists ? cur.data() : {}).items || []).map((r) => { if (!Array.isArray(r) || !patches[r[0]]) return r; const p = patches[r[0]]; const x = r.slice();
       if (p.name) x[1] = p.name; if (p.unit) x[2] = p.unit; if (p.cat) x[6] = p.cat; if (p.packPrice !== undefined) { x[3] = 1; x[4] = p.packPrice; } return x; });
     await S.db.doc("cat/items").update({ items: rows }); S.gro.items = parseItems(rows); }
@@ -413,30 +417,38 @@
     await S.db.doc("po/" + id).update({ ...patch, history: hist, updatedAt: nowIso() }); Object.assign(o, patch, { history: hist }); window.__drLog(logAction, { detail: `${o.no} · ${o.vendorName}`, ref: ["po/" + id] }); if (event) notify(id, event);
   }
   // build what will be sent: one purchase order per vendor
-  function apPlan(o) { const def = S.f.apV !== undefined ? S.f.apV : o.vendor || ""; const patches = {}; const renamed = []; const groups = {};
-    const seen = {};
-    for (let i = 0; i < o.lines.length; i++) { if (S.f["apx_" + i]) continue; const l0 = o.lines[i]; const sw = S.f["apid_" + i] && item(S.f["apid_" + i]); const l = sw ? { ...l0, id: sw.id, name: sw.name, unit: sw.unit } : l0;
-      const nm = String(S.f["apn_" + i] !== undefined ? S.f["apn_" + i] : l.name).trim().replace(/\s+/g, " "); const un = S.f["apu_" + i] !== undefined ? S.f["apu_" + i] : l.unit;
+  function apPlan(o) { const def = S.f.apV !== undefined ? S.f.apV : o.vendor || ""; const patches = {}; const renamed = []; const groups = {}; const merged = []; const fresh = [];
+    const placed = {}; // item id -> line object already in a group
+    const byName = (nm, notId) => { const k = squash(nm); const f = fresh.find((x) => squash(x.name) === k); if (f) return f;
+      const pid = Object.keys(patches).find((id) => id !== notId && patches[id].name && squash(patches[id].name) === k); if (pid) return { ...item(pid), name: patches[pid].name };
+      return S.gro.items.find((x) => x.id !== notId && squash(x.name) === k && !(patches[x.id] && patches[x.id].name)); };
+    const put = (vu, line) => { const was = placed[line.id];
+      if (was) { if (was.unit !== line.unit) return `${line.name} is in the order twice with different units (${was.unit} and ${line.unit}). Use one unit, or remove one.`;
+        was.qty = r2(was.qty + line.qty); merged.push(`${line.name} (${was.qty} ${was.unit})`); return null; }
+      line.price = vendorPrice(vu, line.id); (groups[vu] = groups[vu] || []).push(line); placed[line.id] = line; return null; };
+    for (let i = 0; i < o.lines.length; i++) { if (S.f["apx_" + i]) continue; const l0 = o.lines[i]; const sw = S.f["apid_" + i] && item(S.f["apid_" + i]); let l = sw ? { ...l0, id: sw.id, name: sw.name, unit: sw.unit } : { ...l0 };
+      const nm = String(S.f["apn_" + i] !== undefined ? S.f["apn_" + i] : l.name).trim().replace(/\s+/g, " "); let un = S.f["apu_" + i] !== undefined ? S.f["apu_" + i] : l.unit;
       if (!nm) return { error: "An item name is empty." };
-      if (seen[l.id]) return { error: `${nm} is in the order twice — remove one of them.` }; seen[l.id] = 1;
-      if (nm !== l.name || un !== l.unit) { patches[l.id] = { ...(nm !== l.name ? { name: nm } : {}), ...(un !== l.unit ? { unit: un } : {}) }; renamed.push(`${l.name} → ${nm} (${un})`); }
-      const qty = r2(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty); if (!(qty > 0)) continue;
-      const vu = S.f.apSplit ? S.f["apv_" + i] || def : def; if (!vu) return { error: S.f.apSplit ? `Choose a vendor for ${nm}.` : "Choose the vendor." };
-      (groups[vu] = groups[vu] || []).push({ ...l, name: nm, unit: un, qty, price: vendorPrice(vu, l.id) }); }
-    for (const a of S.f.apAdd || []) { const it = a.id && item(a.id); if (!it) continue; if (seen[it.id]) return { error: `${it.name} is in the order twice — remove one of them.` }; seen[it.id] = 1;
+      if (squash(nm) !== squash(l.name)) { const ex = byName(nm, l.id);
+        if (ex) { renamed.push(`${l.name} → uses existing “${ex.name}”`); if (S.f["apu_" + i] === undefined || un === l.unit) un = ex.unit; l = { ...l, id: ex.id, name: ex.name }; }
+        else { patches[l.id] = { ...(patches[l.id] || {}), name: nm }; renamed.push(`${l.name} → ${nm}`); l.name = nm; } }
+      else if (nm !== l.name) { patches[l.id] = { ...(patches[l.id] || {}), name: nm }; l.name = nm; }
+      const base = item(l.id); if (base && un !== base.unit && !patches[l.id]?.unit && un !== l0.unit) { patches[l.id] = { ...(patches[l.id] || {}), unit: un }; renamed.push(`${l.name} unit → ${un}`); }
+      const qty = r2(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l0.qty); if (!(qty > 0)) continue;
+      const vu = S.f.apSplit ? S.f["apv_" + i] || def : def; if (!vu) return { error: S.f.apSplit ? `Choose a vendor for ${l.name}.` : "Choose the vendor." };
+      const err = put(vu, { ...l, unit: un, qty }); if (err) return { error: err }; }
+    for (const a of S.f.apAdd || []) { let it = a.id && item(a.id);
+      if (!it && a.nw) { const name = String(a.nw.name || "").trim().replace(/\s+/g, " "); if (!name) continue; it = byName(name);
+        if (!it) { it = { id: a.nw.id, name, unit: a.u || "kg", cat: a.nw.cat || "O", packQty: 1, packPrice: null }; fresh.push(it); } }
+      if (!it) continue;
       const qty = r2(a.q); if (!(qty > 0)) return { error: `Enter the quantity for ${it.name}, or remove it.` };
       const vu = S.f.apSplit ? a.v || def : def; if (!vu) return { error: S.f.apSplit ? `Choose a vendor for ${it.name}.` : "Choose the vendor." };
       const sn = ((stockOf().items || {})[it.id] || {}).qty;
-      (groups[vu] = groups[vu] || []).push({ id: it.id, name: it.name, unit: a.u || it.unit, qty, price: vendorPrice(vu, it.id), ...(sn != null ? { stockNow: r2(sn) } : {}), addedBy: "owner" }); }
-    const newNames = {};
-    for (const [id, pt] of Object.entries(patches)) { if (!pt.name) continue; const k = squash(pt.name);
-      const dup = S.gro.items.find((x) => x.id !== id && squash(x.name) === k && !(patches[x.id] && patches[x.id].name && squash(patches[x.id].name) !== k));
-      if (dup) return { error: `“${pt.name}” is already in the item list. Clear the name, type it again and tap “${dup.name}” from the suggestions instead of renaming.` };
-      if (newNames[k]) return { error: `Two items are being renamed to “${pt.name}”. Give them different names, or remove one.` }; newNames[k] = 1; }
+      const err = put(vu, { id: it.id, name: it.name, unit: a.u || it.unit, qty, ...(sn != null ? { stockNow: r2(sn) } : {}), addedBy: "owner" }); if (err) return { error: err }; }
     const list = Object.entries(groups).map(([vu, lines]) => ({ vu, lines, total: poTotal(lines) }));
     if (!list.length) return { error: "All quantities are 0 — return or cancel the order instead." };
     const keep = list.findIndex((g) => g.vu === o.vendor); if (keep > 0) list.unshift(list.splice(keep, 1)[0]); // original PO number goes to the first vendor
-    return { list, patches, renamed }; }
+    return { list, patches, renamed, merged, fresh }; }
   ACT.poApprove = () => { const o = S.gro.orders[S.openPO]; const p = apPlan(o); if (p.error) return toast(p.error); S.f.apConfirm = true; drawModal(); };
   ACT.poConfirmBack = () => { S.f.apConfirm = false; drawModal(); };
   function confirmView(o) { const p = apPlan(o); if (p.error) { S.f.apConfirm = false; return poView(); } const note = String(S.f.f_apNote || "").trim();
@@ -444,12 +456,12 @@
     return `<div class="row between"><div><h2>Confirm before sending</h2><p class="small muted">${esc(o.no)} · ordered by ${esc(o.byName || "")} · deliver ${fmtD(o.deliverOn)}${many ? ` · split into <b>${p.list.length} orders</b>` : ""}</p></div><button class="btn ghost" data-act="poConfirmBack" aria-label="Back">✕</button></div>
       ${p.list.map((g, k) => { const v = S.gro.vendors[g.vu] || {}; return `<div class="card" style="background:var(--sunk);gap:6px"><div class="row between" style="flex-wrap:wrap;gap:6px"><div><b>${k === 0 ? esc(o.no) : `${esc(o.no)}-${k + 1}`}</b> → <b>${esc(vName(g.vu))}</b><div class="tiny muted">Email to ${esc(v.email || v.loginEmail || "vendor's registered email")} · terms ${esc(VD().termName(v.terms))}${v.phone ? " · " + esc(v.phone) : ""}</div></div><b class="num">${RM(g.total)}</b></div>
         <div class="tw"><table class="t"><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>${g.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="r num">${l.qty} ${esc(l.unit)}</td><td class="r num">${l.price ? RM(l.price) : "—"}</td><td class="r num">${RM(l.qty * l.price)}</td></tr>`).join("")}</tbody></table></div></div>`; }).join("")}
-      ${p.renamed.length ? `<p class="small">Item list will be updated: ${esc(p.renamed.join("; "))}</p>` : ""}${note ? `<p class="small"><b>Note:</b> ${esc(note)}</p>` : ""}
+      ${p.renamed.length ? `<p class="small">Item list will be updated: ${esc(p.renamed.join("; "))}</p>` : ""}${p.fresh.length ? `<p class="small">New items added to the list: ${esc(p.fresh.map((x) => `${x.name} (${x.unit})`).join("; "))}</p>` : ""}${p.merged.length ? `<p class="small">Combined into one line: ${esc(p.merged.join("; "))}</p>` : ""}${note ? `<p class="small"><b>Note:</b> ${esc(note)}</p>` : ""}
       <div class="row between"><b>Total ${RM(grand)}</b><span class="tiny muted">Only the vendor's own prices are sent. Items with "—" go without a price — the vendor keys in the amount on delivery and that becomes their price for next time.</span></div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="poConfirmSend" ${S.busy ? "disabled" : ""}>✓ Confirm & send to ${many ? p.list.length + " vendors" : esc(vName(p.list[0].vu))}</button><button class="btn ghost" data-act="poConfirmBack">Back to edit</button></div>`; }
   ACT.poConfirmSend = async () => { const o = S.gro.orders[S.openPO]; const p = apPlan(o); if (p.error) return toast(p.error); const note = String(S.f.f_apNote || "").trim(); const who = me().name || "";
     S.busy = true; drawModal();
-    try { await patchItems(p.patches); if (p.renamed.length) window.__drLog("Renamed grocery items", { detail: p.renamed.join("; ") });
+    try { if (p.fresh.length) { await addItems(p.fresh); window.__drLog("Added grocery items", { detail: p.fresh.map((x) => x.name).join(", ") }); } await patchItems(p.patches); if (p.renamed.length) window.__drLog("Renamed grocery items", { detail: p.renamed.join("; ") });
       const split = p.list.length > 1; const nos = p.list.map((g, k) => (k === 0 ? o.no : `${o.no}-${k + 1}`));
       for (let k = 1; k < p.list.length; k++) { const g = p.list[k]; const id = `${o.id}-${k + 1}`;
         const d = { no: nos[k], vendor: g.vu, vendorName: vName(g.vu), by: o.by, byName: o.byName, deliverOn: o.deliverOn, createdAt: o.createdAt, updatedAt: nowIso(), status: "sent", terms: (S.gro.vendors[g.vu] || {}).terms || "COD", lines: g.lines, estTotal: g.total, note: o.note || "", splitFrom: o.no,
