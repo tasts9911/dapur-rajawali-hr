@@ -398,6 +398,11 @@
       const qty = r2(S.f["apq_" + i] !== undefined ? S.f["apq_" + i] : l.qty); if (!(qty > 0)) continue;
       const vu = S.f.apSplit ? S.f["apv_" + i] || def : def; if (!vu) return { error: S.f.apSplit ? `Choose a vendor for ${nm}.` : "Choose the vendor." };
       (groups[vu] = groups[vu] || []).push({ ...l, name: nm, unit: un, qty, price: vendorPrice(vu, l.id) }); }
+    const newNames = {};
+    for (const [id, pt] of Object.entries(patches)) { if (!pt.name) continue; const k = squash(pt.name);
+      const dup = S.gro.items.find((x) => x.id !== id && squash(x.name) === k && !(patches[x.id] && patches[x.id].name && squash(patches[x.id].name) !== k));
+      if (dup) return { error: `“${pt.name}” is already in the item list. Clear the name, type it again and tap “${dup.name}” from the suggestions instead of renaming.` };
+      if (newNames[k]) return { error: `Two items are being renamed to “${pt.name}”. Give them different names, or remove one.` }; newNames[k] = 1; }
     const list = Object.entries(groups).map(([vu, lines]) => ({ vu, lines, total: poTotal(lines) }));
     if (!list.length) return { error: "All quantities are 0 — return or cancel the order instead." };
     const keep = list.findIndex((g) => g.vu === o.vendor); if (keep > 0) list.unshift(list.splice(keep, 1)[0]); // original PO number goes to the first vendor
@@ -424,7 +429,7 @@
       await poUpdate(o.id, { status: "sent", vendor: g0.vu, vendorName: vName(g0.vu), terms: (S.gro.vendors[g0.vu] || {}).terms || "COD", lines: g0.lines, estTotal: g0.total, ...(split ? { splitInto: nos.slice(1) } : {}), approval: { by: S.uid, byName: who, at: nowIso(), note, changed, split }, _note: (split ? `Split into ${nos.join(", ")}. ` : changed ? "Quantities changed. " : "") + note }, "Approved order and sent to vendor");
       lsSet("dr:ap:" + o.id, null); notify(o.id, "new"); notify(o.id, "approved");
       toast(split ? `Approved — split and sent to ${p.list.length} vendors` : `Approved — ${o.no} sent to ${vName(g0.vu)}`); S.f = {}; }
-    catch (e) { toast(writeErr(e)); } finally { S.busy = false; drawModal(); render(); } };
+    catch (e) { console.error("approve failed", e); toast(e && !e.code && e.message && !/fetch|network|load failed/i.test(e.message) ? e.message : writeErr(e)); } finally { S.busy = false; drawModal(); render(); } };
   ACT.poReject = async () => { const o = S.gro.orders[S.openPO]; const note = String(S.f.f_apNote || "").trim(); if (!note) return toast("Write why you're returning it.");
     try { await poUpdate(o.id, { status: "rejected", approval: { by: S.uid, byName: me().name || "", at: nowIso(), note }, _note: note }, "Returned order to orderer", "rejected"); lsSet("dr:ap:" + o.id, null); toast("Returned. They've been emailed."); } catch (e) { toast(writeErr(e)); } drawModal(); render(); };
   ACT.poReceive = async (el) => { const ok = el.dataset.ok === "1"; const note = String(S.f.f_rcvNote || "").trim(); if (!ok && !note) return toast("Write what the problem is."); const id = S.openPO;
