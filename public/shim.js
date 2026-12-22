@@ -424,7 +424,7 @@
   function startVendor() {
     startRealtime();
     ["#tabs", "#bnav", "#modeBtn", "#homeBtn"].forEach((q) => { const e = document.querySelector(q); if (e) { e.hidden = true; e.style.display = "none"; } });
-    loadScript("/vendor.js?v=" + Date.now()).then(() => window.__vendorStart && window.__vendorStart(sb, ME)).catch(() => gToast("Couldn't load the supplier portal. Reload the page."));
+    loadScript("vendor.js?v=" + Date.now()).then(() => window.__vendorStart && window.__vendorStart(sb, ME)).catch(() => gToast("Couldn't load the supplier portal. Reload the page."));
   }
   /* activity log: one entry per action, readable by its author (and the person it is about) and by admins */
   window.__drLog = async function (action, extra) {
