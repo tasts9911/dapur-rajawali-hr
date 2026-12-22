@@ -610,7 +610,7 @@
     const pend = (S.vendRegs || []).filter((m) => m.status === "pending").length;
     const add = (k, l, c) => `<button class="tab" data-act="tab" data-k="${k}" aria-current="${S.tab === k}">${l}${c ? `<span class="cnt">${c}</span>` : ""}</button>`;
     const box = $("#tabsIn"); const st = box.querySelector('[data-k="map"]'); const html = (canView() ? add("groceries", "Groceries", chk) : "") + (canManage() ? add("vendors", "Vendors", pend) : "") + add("activity", "Activity");
-    if (st) st.insertAdjacentHTML("beforebegin", html); else box.insertAdjacentHTML("beforeend", html); };
+    if (st) st.insertAdjacentHTML("beforebegin", html); else box.insertAdjacentHTML("beforeend", html); if (typeof centerTab === "function") centerTab(); };
   setInterval(() => { if (canManage() && groStarted && !document.hidden) loadVendRegs(); }, 120000);
   const CART = '<svg viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h11l2-8H6.2"/><circle cx="9" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/></svg>';
   const _drawStaffNav = drawStaffNav;

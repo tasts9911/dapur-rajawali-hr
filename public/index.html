@@ -200,6 +200,37 @@ input.cell.none,select.cell.none{color:var(--muted)} input.cell:focus{border-col
 .sechead:hover .pm{border-color:var(--gold)}
 .card.collapsed{gap:0}
 #f_fullName,#f_ec1n,#f_ec2n,#f_signName,[id^="f_fam"][id$="n"]{text-transform:uppercase}
+/* phone fit: compact header, stat tiles side by side */
+@media (max-width:560px){
+  .top-in{gap:8px;padding-block:8px}
+  .top img{height:32px}
+  .brand{display:none}
+  .top .pill-btn{padding:5px 9px;font-size:.76rem}
+  #homeBtn{margin-right:2px!important}
+  .grid3:has(> .stat){grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+  .grid3:has(> .stat) .stat{padding:10px}
+  .grid3:has(> .stat) .stat .v{font-size:1.35rem}
+  .grid3:has(> .stat) .stat .l{font-size:.72rem;line-height:1.25}
+  .tab{padding:10px 10px}
+}
+@media (max-width:360px){.top .pill-btn{padding:4px 7px;font-size:.72rem}}
+/* phone: tables inside pop-ups become stacked cards (labels copied from the header) */
+@media (max-width:600px){
+  .sheet table.t:not(.nostack){min-width:0!important;width:100%}
+  .sheet table.t:not(.nostack) thead{display:none}
+  .sheet table.t:not(.nostack),.sheet table.t:not(.nostack) tbody,.sheet table.t:not(.nostack) tfoot{display:block}
+  .sheet table.t:not(.nostack) tr{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 16px;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .sheet table.t:not(.nostack) tr:last-child{border-bottom:0}
+  .sheet table.t:not(.nostack) td{display:block;border:0;padding:0;text-align:left!important}
+  .sheet table.t:not(.nostack) td:first-child{flex:1 1 100%}
+  .sheet table.t:not(.nostack) td[data-l]:not(:first-child)::before{content:attr(data-l);display:block;font-size:.66rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:2px}
+  .sheet table.t:not(.nostack) tfoot tr{justify-content:space-between;background:var(--sunk)}
+  .sheet table.t:not(.nostack) tfoot td:first-child{flex:1 1 auto}
+  .sheet table.t:not(.nostack) tfoot td::before{display:none!important}
+  .sheet .paper-wrap table.t{display:table}
+}
+/* wide screens: use more of the width */
+@media (min-width:1400px){.top-in,.tabs-in,main{max-width:1240px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 #homeBtn:not([hidden]){display:inline-flex}
 </style>
@@ -539,7 +570,8 @@ function rateText(hr){const b=hr.basis||"Daily";return`${RM(hr.rate)} ${b==="Hou
 const ADMIN={};
 function drawAdminTabs(){const pendReg=Object.keys(S.self).filter(u=>staffStatus(u).k==="pending").length;const pendLv=Object.keys(S.leaves).filter(u=>!isArchived(u)).reduce((n,u)=>n+(S.leaves[u]||[]).filter(l=>leaveStatus(u,l)==="Pending").length,0);
  const t=[["today","Today"],["staff","Staff",pendReg],["attendance","Attendance"],["leave","Leave",pendLv],["payroll","Payroll"],["map","System map"],["settings","Settings"]];
- $("#tabsIn").innerHTML=t.map(([k,l,c])=>`<button class="tab" data-act="tab" data-k="${k}" aria-current="${S.tab===k}">${l}${c?`<span class="cnt">${c}</span>`:""}</button>`).join("")}
+ $("#tabsIn").innerHTML=t.map(([k,l,c])=>`<button class="tab" data-act="tab" data-k="${k}" aria-current="${S.tab===k}">${l}${c?`<span class="cnt">${c}</span>`:""}</button>`).join("");centerTab()}
+function centerTab(){const cur=$('#tabsIn [aria-current="true"]');if(!cur)return;const box=$("#tabsIn"),r=cur.getBoundingClientRect(),br=box.getBoundingClientRect();if(r.left<br.left||r.right>br.right)box.scrollLeft+=r.left-br.left-(br.width-r.width)/2}
 
 ADMIN.today=()=>{const s=S.settings,t=todayStr(),m=t.slice(0,7),dd=t.slice(8);const uids=activeUids();
  const rows=uids.map(u=>({u,rec:((S.att[u+"|"+m]||{}).days||{})[dd]||{}}));
@@ -2181,6 +2213,12 @@ paySheet=function(){let h=_paySheetV23();if(S.receiptBusy)h=h.replace(/(Replace 
 
 window.__startApp=()=>boot().catch(e=>{console.error(e);renderNoDb()});if(window.__appReady)window.__startApp();
 </script>
-<script src="/ops.js?v=31"></script>
+<script src="/ops.js?v=32"></script>
 
+<script>
+/* copy each table's column headings onto its cells, so phone layouts can show them */
+(function(){var busy=0;function lab(){busy=0;document.querySelectorAll(".sheet table.t").forEach(function(t){var hs=t.querySelectorAll("thead th");if(!hs.length)return;var names=[];hs.forEach(function(h){var n=+(h.getAttribute("colspan")||1);for(var i=0;i<n;i++)names.push(h.textContent.trim())});
+ t.querySelectorAll("tbody tr,tfoot tr").forEach(function(r){var c=0;Array.prototype.forEach.call(r.children,function(td){if(!td.hasAttribute("data-l")&&names[c]&&!(+(td.getAttribute("colspan")||1)>1))td.setAttribute("data-l",names[c]);c+=+(td.getAttribute("colspan")||1)})})})}
+ new MutationObserver(function(){if(!busy){busy=1;requestAnimationFrame(lab)}}).observe(document.documentElement,{childList:true,subtree:true})})();
+</script>
 </body></html>
