@@ -2288,6 +2288,59 @@ ACT.saveDayPay=()=>{const u=S.openStaff,full=r2(+g("f_dpFull",0)),half=r2(+g("f_
 ACT.clearDayPay=()=>updHr(S.openStaff,{dayPay:{full:0,half:0,baseRate:0,at:new Date().toISOString()}},"Every day is paid the contract daily rate again");
 document.addEventListener("change",e=>{const d=e.target&&e.target.dataset&&e.target.dataset.daytype;if(!d)return;const u=S.openStaff,v=e.target.value;updHr(u,{dayTypes:{...((S.hr[u]||{}).dayTypes||{}),[d]:v}},`${fmtD(d)}: ${v==="auto"?"worked out from hours":v+" day"}`)});
 
+/* ================= V25: monthly payroll spending report, with Excel export =================
+   Counts payments marked paid only, including staff now in the archive (payRows leaves those out).
+   Total cost = net paid to staff + EPF/SOCSO/EIS (staff share + employer share). Contractors have no EPF/SOCSO/EIS.
+   A payment's month is the month its pay period ends in, or the date it was paid when S.spend.by==="date". */
+const spendCost=c=>{c=c||{};const net=r2(c.net),stat=r2((+c.statutory||0)+(+c.epfEr||0)+(+c.socsoEr||0)+(+c.eisEr||0));return{net,stat,total:r2(net+stat)}};
+function spendRows(by){const out=[];for(const[u,docs]of Object.entries(S.payDocs||{}))for(const d of Object.values(docs||{})){if(!d||d.status!=="paid"||!d.to)continue;
+  const paidOn=d.paidAt?ymd(new Date(d.paidAt)):"";out.push({u,doc:d,c:d.calc||{},paidOn,month:(by==="date"&&paidOn||d.to).slice(0,7),...spendCost(d.calc)})}
+ return out.sort((a,b)=>a.month.localeCompare(b.month)||nameOf(a.u).localeCompare(nameOf(b.u))||a.doc.from.localeCompare(b.doc.from))}
+const spendSum=rows=>({n:rows.length,staff:new Set(rows.map(r=>r.u)).size,net:r2(rows.reduce((t,r)=>t+r.net,0)),stat:r2(rows.reduce((t,r)=>t+r.stat,0)),total:r2(rows.reduce((t,r)=>t+r.total,0))});
+function spendData(){const v=S.spend||{},by=v.by||"period";const all=spendRows(by);const years=[...new Set(all.map(r=>r.month.slice(0,4)))].sort().reverse();
+ const year=years.includes(v.year)?v.year:years[0]||todayStr().slice(0,4);const rows=all.filter(r=>r.month.slice(0,4)===year);const months=[];
+ if(rows.length)for(let m=rows[0].month;m<=rows.at(-1).month;m=addMonths(m,1))months.push({m,...spendSum(rows.filter(r=>r.month===m))});
+ return{by,years,year,rows,months,sum:spendSum(rows),month:months.some(x=>x.m===v.month)?v.month:(months.at(-1)||{}).m}}
+function spendSheet(){const d=spendData(),hasStat=d.sum.stat>0,last=d.months.at(-1);
+ const due=payRows().filter(r=>r.st.k!=="paid"),dueSum=r2(due.reduce((t,r)=>t+spendCost(r.c).total,0));const sel_=d.rows.filter(r=>r.month===d.month);
+ return`<div class="row between" style="flex-wrap:nowrap"><div><h2>Monthly payroll spending</h2><p class="small muted">Payments marked paid, including staff who have left.</p></div><button class="btn ghost" data-act="close" aria-label="Close">✕</button></div>
+ <div class="row between"><div class="seg">${[["period","By pay month"],["date","By date paid"]].map(([k,l])=>`<button data-act="spendBy" data-k="${k}" aria-selected="${d.by===k}">${l}</button>`).join("")}</div>${d.years.length>1?`<div class="seg">${d.years.map(y=>`<button data-act="spendYear" data-k="${y}" aria-selected="${d.year===y}">${y}</button>`).join("")}</div>`:""}${S.dl&&d.rows.length?`<button class="btn gold" data-act="spendXlsx">Export to Excel</button>`:""}</div>
+ ${due.length?`<div class="banner info"><div><b class="t">Not paid yet: ${RM(dueSum)}</b><span class="small">${due.length} payment${due.length>1?"s":""} still in draft, waiting for approval or waiting to be paid. Not counted below.</span></div></div>`:""}
+ ${!d.rows.length?`<div class="empty">No paid payroll yet. A payment appears here once it is marked paid.</div>`:`<div class="grid3"><div class="stat"><span class="v num">${RM(d.sum.total)}</span><span class="l">Total spent ${d.year}</span></div><div class="stat"><span class="v num">${RM(last.total)}</span><span class="l">${monthName(last.m)}</span></div><div class="stat"><span class="v num">${RM(d.sum.total/d.months.length)}</span><span class="l">Average per month</span></div></div>
+ <div class="card tight"><div class="tw"><table class="t"><thead><tr><th>Month</th><th class="r">Staff</th><th class="r">Payments</th>${hasStat?`<th class="r">Paid to staff</th><th class="r">EPF, SOCSO, EIS</th>`:""}<th class="r">Total spent</th></tr></thead><tbody>
+ ${[...d.months].reverse().map(x=>`<tr class="click" data-act="spendMonth" data-k="${x.m}" ${x.m===d.month?'style="background:var(--gold-soft)"':""}><td><b>${monthName(x.m)}</b></td><td class="r num">${x.staff}</td><td class="r num">${x.n}</td>${hasStat?`<td class="r num">${RM(x.net)}</td><td class="r num">${RM(x.stat)}</td>`:""}<td class="r num"><b>${RM(x.total)}</b></td></tr>`).join("")}
+ </tbody><tfoot><tr><td>Total ${d.year}</td><td class="r num">${d.sum.staff}</td><td class="r num">${d.sum.n}</td>${hasStat?`<td class="r num">${RM(d.sum.net)}</td><td class="r num">${RM(d.sum.stat)}</td>`:""}<td class="r num">${RM(d.sum.total)}</td></tr></tfoot></table></div></div>
+ <div><h3>${monthName(d.month)}: who was paid</h3><p class="tiny muted">Click a month above to change this list.</p></div>
+ <div class="card tight"><div class="tw"><table class="t"><thead><tr><th>Staff</th><th>Period</th><th>Paid on</th><th class="r">Days</th><th class="r">Total spent</th></tr></thead><tbody>
+ ${sel_.map(r=>`<tr><td><b>${esc(nameOf(r.u))}</b><br><span class="small muted">${esc(r.c.role||"")}</span></td><td>${esc(r.doc.label||r.c.label||"")}</td><td>${r.paidOn?fmtD(r.paidOn):"No date"}</td><td class="r num">${+r.c.worked||0}</td><td class="r num"><b>${RM(r.total)}</b></td></tr>`).join("")||`<tr><td colspan="5"><div class="empty small">No payments in this month.</div></td></tr>`}
+ </tbody></table></div></div>
+ <p class="tiny muted">${d.by==="date"?"Each payment is counted in the month it was paid.":"Each payment is counted in the month its pay period ends."}${hasStat?" EPF, SOCSO and EIS are the app's calculated amounts, staff and employer shares together.":""}</p>`}`}
+/* each column: [heading, value(row), "rm" | "n" | "d" | "", sum?] ; totals are live Excel formulas */
+function spendWs(cols,rows,total){const X=XLSX.utils,ws={};const z={rm:"#,##0.00",n:"0",d:"dd/mm/yyyy"};const put=(r,c,cell)=>{ws[X.encode_cell({r,c})]=cell};
+ const width=cols.map(c=>c[0].length);
+ cols.forEach(([h],c)=>put(0,c,{t:"s",v:h}));
+ rows.forEach((row,i)=>cols.forEach(([,f,k],c)=>{let v=f(row);if(v===""||v==null)return;if(k==="d")v=(Date.UTC(+v.slice(0,4),v.slice(5,7)-1,+v.slice(8,10))-Date.UTC(1899,11,30))/864e5;
+  width[c]=Math.max(width[c],k?11:String(v).length);put(i+1,c,k?{t:"n",v:+v||0,z:z[k]}:{t:"s",v:String(v)})}));
+ const n=rows.length;cols.forEach(([,f,k,s],c)=>{if(!c)return put(n+1,0,{t:"s",v:total});if(s){const L=X.encode_col(c);put(n+1,c,{t:"n",f:`SUM(${L}2:${L}${n+1})`,v:r2(rows.reduce((t,r)=>t+(+f(r)||0),0)),z:z[k]})}});
+ ws["!ref"]=X.encode_range({s:{r:0,c:0},e:{r:n+1,c:cols.length-1}});ws["!cols"]=width.map(w=>({wch:Math.min(45,w+3)}));return ws}
+function spendBook(d){const wb=XLSX.utils.book_new(),hasStat=d.sum.stat>0,add=(ws,name)=>XLSX.utils.book_append_sheet(wb,ws,name);
+ const cost=hasStat?[["Paid to staff (RM)",x=>x.net,"rm",1],["EPF, SOCSO, EIS (RM)",x=>x.stat,"rm",1]]:[];
+ add(spendWs([["Month",x=>monthName(x.m)],["Staff paid",x=>x.staff,"n"],["Payments",x=>x.n,"n",1],...cost,["Total spent (RM)",x=>x.total,"rm",1]],d.months,`Total ${d.year}`),"Monthly summary");
+ const uids=[...new Set(d.rows.map(r=>r.u))].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));const amt=(u,m)=>r2(d.rows.filter(r=>r.u===u&&(!m||r.month===m)).reduce((t,r)=>t+r.total,0));
+ add(spendWs([["Staff",u=>nameOf(u)],["Position",u=>d.rows.filter(r=>r.u===u).at(-1).c.role||""],...d.months.map(x=>[monthName(x.m)+" (RM)",u=>amt(u,x.m),"rm",1]),["Total (RM)",u=>amt(u),"rm",1]],uids,`Total ${d.year}`),"By staff");
+ add(spendWs([["Month",r=>monthName(r.month)],["Staff",r=>nameOf(r.u)],["Position",r=>r.c.role||""],["Period from",r=>r.doc.from,"d"],["Period to",r=>r.doc.to,"d"],["Paid on",r=>r.paidOn,"d"],["Bank reference",r=>r.doc.paidRef||""],["Days",r=>+r.c.worked||0,"n",1],["Hours",r=>+r.c.hours||0,"rm",1],["Gross (RM)",r=>+r.c.gross||0,"rm",1],...(hasStat?[["Staff EPF, SOCSO, EIS (RM)",r=>+r.c.statutory||0,"rm",1]]:[]),["Other deductions (RM)",r=>+r.c.subSum||0,"rm",1],["Net paid (RM)",r=>r.net,"rm",1],...(hasStat?[["Employer EPF, SOCSO, EIS (RM)",r=>r2(r.stat-(+r.c.statutory||0)),"rm",1]]:[]),["Total spent (RM)",r=>r.total,"rm",1]],d.rows,`Total ${d.year}`),"Payments");
+ return wb}
+const spendSet=p=>{S.spend={...(S.spend||{}),...p};drawModal()};
+ACT.paySpend=()=>{S.spend={};openModal(spendSheet)};
+ACT.spendBy=el=>spendSet({by:el.dataset.k,month:null});
+ACT.spendYear=el=>spendSet({year:el.dataset.k,month:null});
+ACT.spendMonth=el=>spendSet({month:el.dataset.k});
+ACT.spendXlsx=()=>{if(!window.XLSX)return toast("Excel export is still loading. Try again in a moment.");const d=spendData();if(!d.rows.length)return toast("Nothing to export yet.");
+ return saveFile(`DapurRajawali_Payroll_spending_${d.year}${d.by==="date"?"_by_date_paid":""}.xlsx`,new Uint8Array(XLSX.write(spendBook(d),{bookType:"xlsx",type:"array"})))};
+const _payrollV25=ADMIN.payroll;
+ADMIN.payroll=()=>{const h=_payrollV25(),btn=`<button class="btn sm" data-act="paySpend">Monthly report</button>`;const x=/<button class="btn sm" data-act="export" data-k="pay">Export<\/button>/;
+ return x.test(h)?h.replace(x,m=>`<div class="row">${btn}${m}</div>`):h.replace('<div class="grid3">',m=>`<div class="row">${btn}</div>${m}`)};
+
 window.__startApp=()=>boot().catch(e=>{console.error(e);renderNoDb()});if(window.__appReady)window.__startApp();
 </script>
 <script src="ops.js?v=33"></script>
