@@ -180,14 +180,59 @@
     }
     return ME.app_uid;
   }
+  /* photos over 800 KB are made smaller first, so they upload quickly; anything that can't be read is sent as it is */
+  async function shrinkPhoto(file) {
+    if (!/^image\//.test(file.type || "") || file.size <= 800 * 1024) return file;
+    try { const j = await imageToJpeg(file); return j.bytes.byteLength < file.size ? new File([j.bytes], (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" }) : file; } catch (_) { return file; }
+  }
+  /* upload with progress and cancel (the Supabase library has neither); gives up after 45 s without any movement */
+  const STALL_MS = 45000;
+  function sendFile(id, file, { onProgress, signal }) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest(); let t, done = false;
+      const end = (f, v) => { if (done) return; done = true; clearTimeout(t); if (signal) signal.removeEventListener("abort", onAbort); f(v); };
+      const fail = (code, m) => { end(reject, Object.assign(new Error(m || code), { code })); xhr.abort(); };
+      const onAbort = () => fail("cancelled");
+      const alive = () => { clearTimeout(t); if (!done) t = setTimeout(() => fail("timeout"), STALL_MS); };
+      if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener("abort", onAbort); }
+      alive();
+      sb.auth.getSession().then(({ data }) => {
+        if (done) return;
+        if (!data || !data.session) return fail("permission_denied", "Signed out");
+        xhr.open("POST", `${CFG.SUPABASE_URL}/storage/v1/object/files/${id.split("/").map(encodeURIComponent).join("/")}`);
+        xhr.setRequestHeader("apikey", CFG.SUPABASE_ANON_KEY); xhr.setRequestHeader("authorization", `Bearer ${data.session.access_token}`);
+        xhr.setRequestHeader("x-upsert", "false"); xhr.setRequestHeader("content-type", file.type || "application/octet-stream");
+        xhr.upload.onprogress = (e) => { alive(); if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100)); };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) return end(resolve);
+          let j = {}; try { j = JSON.parse(xhr.responseText); } catch (_) {}
+          const s = +j.statusCode || xhr.status;
+          end(reject, Object.assign(new Error(j.message || j.error || `Error ${xhr.status}`), { code: s === 413 ? "too_large" : s === 401 || s === 403 ? "permission_denied" : "error" }));
+        };
+        xhr.onerror = () => fail("network");
+        xhr.send(file);
+      }).catch((e) => fail("network", e && e.message));
+    });
+  }
   const assets = {
-    async upload(file) {
+    /* opts (all optional): folder, shrink, onProgress(percent), signal */
+    async upload(file, opts) {
       if (window.__drReadOnly) throw Object.assign(new Error("This is a view-only preview."), { code: "readonly" });
+      const folder = (opts && opts.folder) || uploadFolder();
+      if (opts && opts.shrink) file = await shrinkPhoto(file);
       const ext = ((file.name || "").match(/\.[A-Za-z0-9]{1,6}$/) || [""])[0].toLowerCase();
-      const id = `${uploadFolder()}/${crypto.randomUUID()}${ext}`;
-      const { error } = await sb.storage.from("files").upload(id, file, { contentType: file.type || "application/octet-stream", upsert: false });
-      if (error) throw mkErr(error);
+      const id = `${folder}/${crypto.randomUUID()}${ext}`;
+      if (opts) await sendFile(id, file, opts);
+      else {
+        const { error } = await sb.storage.from("files").upload(id, file, { contentType: file.type || "application/octet-stream", upsert: false });
+        if (error) throw mkErr(error);
+      }
       return { id, contentType: file.type || "application/octet-stream", sizeBytes: file.size, name: file.name };
+    },
+    async remove(id) {
+      if (window.__drReadOnly) throw Object.assign(new Error("This is a view-only preview."), { code: "readonly" });
+      const { error } = await sb.storage.from("files").remove([id]);
+      if (error) throw mkErr(error);
     },
   };
   const nativeFetch = window.fetch.bind(window);
